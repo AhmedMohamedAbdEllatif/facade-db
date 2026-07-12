@@ -1,0 +1,130 @@
+{
+  "schema_version": "0.2",
+  "system": {
+    "brand": "TECHNAL",
+    "series": "MX Toggle (Geode)",
+    "series_code": "MX-TOGGLE",
+    "type": "stick_curtain_wall_structural_glazing",
+    "module_width_mm": 52,
+    "cutting_allowance_mm": 0.5,
+    "source_catalogue": "MX_Toggle_conc_fab_va_4566.003TME (Oct 2009)"
+  },
+  "articles": [
+    { "code": "FM158", "role": "mullion", "description": "Mullion 140x52", "depth_mm": 140, "face_width_mm": 52, "material": "Aluminum", "stock_lengths_mm": [6000, 3700], "inertia_cm4": 56.18, "stp_template": "FM158-7001_4.stp" },
+    { "code": "SP077", "role": "transom", "description": "Transom 139x52", "depth_mm": 139, "face_width_mm": 52, "material": "Aluminum", "stock_lengths_mm": [6100], "stp_template": "SP0077-7002_8.stp" },
+    { "code": "SG043", "role": "isolator", "description": "Isolator / thermal break clip profile", "material": "Aluminum", "stock_lengths_mm": [6000], "stp_template": "SG043-7005_16.stp" },
+    { "code": "FM093", "role": "cleat", "description": "Transom connector (cleat)", "material": "Aluminum", "stock_lengths_mm": [6000], "cut_length_mm": 126, "cut_length_alt_mm": 120, "stp_template": "FM093-7000_200.stp" },
+    { "code": "STEEL-REINF", "role": "reinforcement", "description": "Steel reinforcement tube S275, inside mullion when required by load. NO supplier part code - specified by tube size (e.g. 20x40x2, 40x40x4, 60x40x4 per inertia chart p.13)", "material": "S275", "confirmed_by_user": true },
+    { "code": "TMX5017", "role": "gasket_outer_foam", "description": "External foam gasket - for mullions and transoms", "material": "Foam", "unit": "LM", "stp_template": "MX50177011_44.stp", "confirmed_by_user": "MX5017 = foam gasket (not steel)" },
+    { "code": "TJM010", "role": "gasket_inner", "description": "Inner gasket 6-7mm (glass adaptor gasket)", "material": "EPDM", "unit": "LM", "stp_template": "JM010-7001_16.stp" },
+    { "code": "JM001", "role": "gasket_inner", "description": "Inner gasket 9mm", "material": "EPDM", "unit": "LM" },
+    { "code": "JM132", "role": "gasket_inner", "description": "Inner gasket 5mm", "material": "EPDM", "unit": "LM" },
+    { "code": "LA024", "role": "igu_insert_channel", "description": "U insert channel, integrated inside IGU secondary sealant before silicone curing (double glazing only)", "material": "Aluminum" },
+    { "code": "LA025", "role": "glass_holder", "description": "Glass holder (toggle) - double glazing / thick infills", "material": "Aluminum" },
+    { "code": "LA026", "role": "glass_holder", "description": "Glass holder (black) - single glazing / 6-8mm infill", "material": "Aluminum" },
+    { "code": "LA027", "role": "glass_support", "description": "Glazing support - works as glass holder and panel guide, 2 per panel bottom", "material": "Aluminum" },
+    { "code": "TSP0066", "role": "glass_holder", "description": "Aluminum glass toggle, cut 50mm (TME equivalent of LA025 - OUTPUT CODE confirmed by user)", "material": "Aluminum", "cut_length_mm": 50, "output_code": true },
+    { "code": "MX2424", "role": "glass_support", "description": "Glass support, cut 50mm (TME equivalent of LA027 - OUTPUT CODE confirmed by user)", "material": "Aluminum", "cut_length_mm": 50, "output_code": true },
+    { "code": "411406", "role": "accessory", "description": "Clip between toggles, clipped on mullion nose", "material": "Aluminum" },
+    { "code": "TVE101", "role": "screw", "description": "CBLX SR2 4.8x16-C", "uses": ["cleat_fixing", "transom_fixing"], "unit": "Pcs" },
+    { "code": "CZ34068", "role": "screw", "description": "CBLX SR2 5.5x16-C", "uses": ["toggle_fixing"], "unit": "Pcs" },
+    { "code": "TCM014", "role": "end_seal", "description": "Transom block end seal", "unit": "Pcs" },
+    { "code": "SP0070", "role": "shadowbox_profile", "description": "Shadowbox profile (used with 6mm and 8mm infill)", "material": "Aluminum" }
+  ],
+  "compatibility_rules": {
+    "infill_to_parts": [
+      { "infill_mm": 6, "config": "6mm glass or composite sheet + shadowbox SP0070", "inner_gasket": "JM132", "gasket_size_mm": 5, "glass_holder": "LA026", "holder_finish": "Black", "glass_support": "LA027" },
+      { "infill_mm": 8, "config": "8mm + shadowbox SP0070", "inner_gasket": "JM132", "gasket_size_mm": 5, "glass_holder": "LA026", "holder_finish": "Black", "glass_support": "LA027" },
+      { "infill_mm": 28, "config": "IGU 6/16/6", "inner_gasket": "JM001", "gasket_size_mm": 9, "glass_holder": "LA025", "glass_support": "LA027" },
+      { "infill_mm": 30, "config": "IGU 6/16/8 or 8/16/6", "inner_gasket": "JM010", "gasket_size_mm": "6-7", "glass_holder": "LA025", "glass_support": "LA027" },
+      { "infill_mm": 31, "config": "IGU 4.4.2/16/6 laminated", "inner_gasket": "JM010", "gasket_size_mm": "6-7", "glass_holder": "LA025", "glass_support": "LA027" },
+      { "infill_mm": 32, "config": "IGU 6/16/10, 8/16/8 or 10/16/6", "inner_gasket": "JM132", "gasket_size_mm": 5, "glass_holder": "LA025", "glass_support": "LA027" },
+      { "infill_mm": 34.76, "config": "IGU 6/16/6.6.2 laminated", "inner_gasket": "JM132", "gasket_size_mm": 5, "glass_holder": "LA025", "glass_support": "LA027" }
+    ],
+    "glazing_type_extras": {
+      "double_glazing": { "igu_insert": "LA024", "insert_length_formula": "d - 115", "insert_qty_formula": "n_fixation_points_per_side (catalogue p.24: n.(d-115))" },
+      "single_glazing": { "igu_insert": null, "holder_offset_mm": 30 }
+    },
+    "mullion_to_cleat": [
+      { "mullion": "FM166/FM252", "side_mount_cleat": "EM008" },
+      { "mullion": "FM155", "side_mount_cleat": "EM014" },
+      { "mullion": "FM156/FM253", "side_mount_cleat": "EM015" },
+      { "mullion": "FM169/FM254", "side_mount_cleat": "EM033" },
+      { "mullion": "FM157", "side_mount_cleat": "EM016" },
+      { "mullion": "FM158/FM255/FM256", "side_mount_cleat": "EM017", "face_cleat_demo": "FM093" }
+    ],
+    "mullion_reinforcement_options": {
+      "FM158": { "inertia_alone_cm4": 56.18, "with_steel": { "20x40x2": null, "40x40x4": null, "60x40x4": 63.74 }, "note": "inertia chart catalogue p.13; reinforcement chosen by span/wind load check, entered by user or computed later" }
+    }
+  },
+  "toggle_distribution": {
+    "source": "catalogue p.9 usage chart + p.21, confirmed by user",
+    "edge_distance_mm": { "min": 100, "max": 150 },
+    "corner_distance_rule": "first point from corner: min 100, max d/2",
+    "min_fixation_points_per_side": 2,
+    "max_service_load_per_toggle_N": 600,
+    "d_definition": "max distance between fixation points; same value used in both directions; based on x = min(glass_width, glass_height)",
+    "user_input": "wind_pressure_pa (user enters wind load; tool computes d) - confirmed by user",
+    "wind_formula": "P = F / (d * x / 2)  =>  d_max = F / (P * x / 2), F = 600 N, P in Pa, d and x in m",
+    "count_per_side_formula": "n = max(2, ceil((side_length - 2*edge_distance) / d) + 1)"
+  },
+  "cutting_rules": [
+    { "part_role": "mullion", "formula": "user_input_length (entered directly on wireframe)", "confirmed_by_user": true },
+    { "part_role": "transom", "formula": "grid_spacing - 52", "verified_against_demo": "923=975-52, 1148=1200-52, 1068=1120-52, 1111=1163-52, 565=617-52" },
+    { "part_role": "cleat", "formula": "fixed 126mm (120mm special)", "verified_against_demo": true },
+    { "part_role": "glass_holder", "formula": "fixed 50mm pieces" },
+    { "part_role": "igu_insert", "formula": "d - 115" },
+    { "part_role": "glass", "formula": "width = axis_spacing - 22; height = row_spacing - 22", "note": "22mm = joint between glass panels, confirmed by user (catalogue p.24 'L-22 / h-22')" }
+  ],
+  "fastener_rules": {
+    "cleat_screws": { "screw": "TVE101", "rule": "min 2 per cleat; max gap between screws 70mm; add screws if cleat longer", "formula": "n = max(2, ceil((cleat_length - 2*edge) / 70) + 1)", "demo_result": "126mm cleat => 2 screws", "confirmed_by_user": true },
+    "cleats_per_transom": { "rule": "1 cleat each side = 2 per transom", "confirmed_by_user": true },
+    "toggle_screws": { "screw": "CZ34068", "rule": "1 per toggle" },
+    "transom_end_seals": { "part": "TCM014", "rule": "2 per transom" }
+  },
+  "assembly_templates": [
+    {
+      "name": "MULLION_ASSEMBLY",
+      "main_profile": "=selected_mullion",
+      "components_per_unit": [
+        { "code": "=mullion", "qty": 1, "length": "=user_input" },
+        { "code": "SG043", "qty": 1, "length": "=mullion_length" },
+        { "code": "STEEL-REINF", "qty": 1, "length": "=mullion_length", "condition": "if reinforcement required" },
+        { "code": "=inner_gasket(infill)", "qty": 2, "length": "=mullion_length" },
+        { "code": "TMX5017", "qty": 1, "length": "=mullion_length" },
+        { "code": "FM093", "qty": "=n_transom_connections", "length": 126 },
+        { "code": "TVE101", "qty": "=n_transom_connections * 2" }
+      ],
+      "verified_against_demo": "GL09-MU-7000"
+    },
+    {
+      "name": "TRANSOM_ASSEMBLY",
+      "main_profile": "=selected_transom",
+      "components_per_unit": [
+        { "code": "=transom", "qty": 1, "length": "=grid_spacing - 52" },
+        { "code": "=inner_gasket(infill)", "qty": 2, "length": "=transom_length" },
+        { "code": "TMX5017", "qty": 1, "length": "=transom_length" },
+        { "code": "TCM014", "qty": 2 },
+        { "code": "TVE101", "qty": 4, "note": "transom fixing: 2 per end (demo: 600 pcs / 150 transoms)" }
+      ]
+    },
+    {
+      "name": "GLAZING_FIXATION_PER_PANEL",
+      "components_per_unit": [
+        { "code": "=glass_holder(infill)", "qty": "=toggle_count(panel_w, panel_h, wind_pressure)", "length": 50 },
+        { "code": "LA027", "qty": 2, "note": "glass supports at bottom" },
+        { "code": "LA024", "qty": "=n_fixation_points", "length": "=d - 115", "condition": "double glazing only" },
+        { "code": "CZ34068", "qty": "=toggle_count" }
+      ]
+    }
+  ],
+  "demo_project": {
+    "ref": "ACL-00027",
+    "project": "HARBOUR LIGHTS",
+    "elevations": ["GL09", "GL10", "GL11", "GL11A", "GL11B"],
+    "totals": { "mullions": 78, "transoms": 150 },
+    "observed_grid_spacings_mm": [617, 975, 1120, 1163, 1200],
+    "observed_mullion_lengths_mm": [3128, 3065, 2348, 676, 613],
+    "stp_templates_folder": "uploads (7 reference files)"
+  }
+}

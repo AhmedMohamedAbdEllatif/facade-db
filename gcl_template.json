@@ -1,0 +1,47 @@
+{
+  "_comment": "GCL (Glass Cutting List) fillable template. Replace ________ placeholders. glass_list rows can be auto-filled from a project bom.json (code/width/height/qty) by running: python3 gcl_generator.py gcl_template.json --bom <bom.json>",
+  "company": { "name": "DOME", "tagline": "FACADE DESIGN HOUSE" },
+  "fwr": {
+    "client_ref": "________",
+    "dome_ref": "________",
+    "revision": "00",
+    "date_of_submission": "________",
+    "project_code": "________",
+    "project_name": "________",
+    "location": "________",
+    "fabrication_type": "Glass",
+    "description": "Glass Cutting List for ________"
+  },
+  "checklist": {
+    "material_type_colour": "GLASS, Finish: (N/A)",
+    "area_of_application": "________",
+    "approved_shop_drawing": "Included in cutting list",
+    "material_submittal": "AS PER SHOP DRAWING",
+    "structural_calculation": "________",
+    "optimization": "N/A"
+  },
+  "issue": { "issue_date": "________", "ref_number": "________", "del_location": "SITE", "job_number": "________" },
+  "glass_make_up": {
+    "glass_type": "________ ( NON ACCESSABLE PANELS )",
+    "outer_pane": "________ Heat Strengthened Glass Outer Panes",
+    "airspacer_pvb": "16mm - Air Spacer With U-Channel",
+    "inner_pane": "________ Clear Fully Tempered Glass"
+  },
+  "defaults": {
+    "edge": "Flat Polished",
+    "tempering": "HS - Heat Strengthened",
+    "notching": "None"
+  },
+  "signoff": {
+    "prepared_by": "________",
+    "checked_by": "________",
+    "approved_by": "________",
+    "date": "________"
+  },
+  "glass_list": [
+    { "code": "GL-01", "width": 953, "height": 978,  "qty": 4, "dwg_ref": "SKETCH-001", "make_up": "________", "edge": "Flat Polished", "tempering": "HS", "notching": "None", "remarks": "" },
+    { "code": "GL-02", "width": 953, "height": 1106, "qty": 2, "dwg_ref": "SKETCH-002", "make_up": "________", "edge": "Flat Polished", "tempering": "HS", "notching": "None", "remarks": "" },
+    { "code": "GL-03", "width": 1178, "height": 978, "qty": 4, "dwg_ref": "SKETCH-003", "make_up": "________", "edge": "Flat Polished", "tempering": "HS", "notching": "None", "remarks": "" },
+    { "code": "GL-04", "width": 1178, "height": 1106, "qty": 2, "dwg_ref": "SKETCH-004", "make_up": "________", "edge": "Flat Polished", "tempering": "HS", "notching": "None", "remarks": "" }
+  ]
+}

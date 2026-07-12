@@ -1,0 +1,883 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Facade AI - Curtain Wall BOM Tool</title>
+<style>
+  :root { --bg:#0f1419; --panel:#1a222c; --line:#2c3a48; --acc:#3da9fc; --txt:#e8eef4; --mut:#8aa0b4; }
+  * { box-sizing:border-box; margin:0; }
+  body { font:14px/1.45 'Segoe UI',system-ui,sans-serif; background:var(--bg); color:var(--txt); height:100vh; display:flex; }
+  #chat { width:380px; min-width:320px; display:flex; flex-direction:column; border-right:1px solid var(--line); background:var(--panel); }
+  #chat header { padding:14px 16px; border-bottom:1px solid var(--line); font-weight:600; }
+  #chat header small { display:block; color:var(--mut); font-weight:400; }
+  #msgs { flex:1; overflow-y:auto; padding:14px; }
+  .m { max-width:88%; padding:8px 12px; border-radius:10px; margin-bottom:8px; white-space:pre-wrap; }
+  .bot { background:#243140; }
+  .usr { background:var(--acc); color:#04111c; margin-left:auto; }
+  #opts { padding:0 14px 8px; display:flex; flex-wrap:wrap; gap:6px; }
+  #opts button { background:#243140; color:var(--txt); border:1px solid var(--line); border-radius:8px; padding:6px 12px; cursor:pointer; }
+  #opts button:hover { border-color:var(--acc); }
+  #inrow { display:flex; gap:8px; padding:10px 14px; border-top:1px solid var(--line); }
+  #inp { flex:1; background:#0d141b; border:1px solid var(--line); border-radius:8px; color:var(--txt); padding:9px 12px; outline:none; }
+  #send { background:var(--acc); border:0; border-radius:8px; padding:0 16px; font-weight:600; cursor:pointer; }
+  #main { flex:1; display:flex; flex-direction:column; overflow:hidden; }
+  #tabs { display:flex; gap:4px; padding:10px 14px 0; border-bottom:1px solid var(--line); }
+  #tabs div { padding:8px 16px; cursor:pointer; border-radius:8px 8px 0 0; color:var(--mut); }
+  #tabs div.on { background:var(--panel); color:var(--txt); border:1px solid var(--line); border-bottom:0; }
+  #views { flex:1; overflow:auto; padding:14px; }
+  svg { background:#fff; border-radius:8px; }
+  table { border-collapse:collapse; width:100%; font-size:13px; margin-bottom:18px; }
+  th,td { border:1px solid var(--line); padding:5px 9px; text-align:left; }
+  th { background:#243140; }
+  h3 { margin:6px 0 8px; font-size:14px; color:var(--acc); }
+  .dl { margin:12px 6px 0 0; background:var(--acc); color:#04111c; border:0; border-radius:8px; padding:9px 16px; font-weight:600; cursor:pointer; }
+  .hint { color:var(--mut); font-size:12px; margin-top:8px; }
+</style>
+</head>
+<body>
+<div id="chat">
+  <header>Facade AI <small>Curtain wall BOM assistant — v0.2</small></header>
+  <div id="msgs"></div>
+  <div id="opts"></div>
+  <div id="inrow"><input id="inp" placeholder="Type here..."><button id="send">Send</button></div>
+</div>
+<div id="main">
+  <div id="tabs">
+    <div class="on" data-v="draw">Drawing</div>
+    <div data-v="d3">3D Model</div>
+    <div data-v="bom">Part List</div>
+    <div data-v="gcl">GCL (Glass)</div>
+    <div data-v="fwr">FWR (Alum)</div>
+  </div>
+  <div id="views"></div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script>
+/* ================= DATABASE (from mx-toggle-seed.json) ================= */
+const DB = {
+  brands: { "TECHNAL": ["MX Toggle (Geode)"] },
+  series: { "MX Toggle (Geode)": {
+    module: 52, mullions: { "FM158": {depth:140, desc:"Mullion 140x52"} },
+    transoms: { "SP077": {depth:139, desc:"Transom 139x52"} },
+    infills: {
+      "6":     {gasket:"JM132", gsize:"5mm",   glazing:"single", cfg:"6mm glass / composite + shadowbox SP0070"},
+      "8":     {gasket:"JM132", gsize:"5mm",   glazing:"single", cfg:"8mm + shadowbox SP0070"},
+      "28":    {gasket:"JM001", gsize:"9mm",   glazing:"double", cfg:"IGU 6/16/6"},
+      "30":    {gasket:"JM010", gsize:"6-7mm", glazing:"double", cfg:"IGU 6/16/8 or 8/16/6"},
+      "31":    {gasket:"JM010", gsize:"6-7mm", glazing:"double", cfg:"IGU 4.4.2/16/6"},
+      "32":    {gasket:"JM132", gsize:"5mm",   glazing:"double", cfg:"IGU 6/16/10, 8/16/8, 10/16/6"},
+      "34.76": {gasket:"JM132", gsize:"5mm",   glazing:"double", cfg:"IGU 6/16/6.6.2"}
+    },
+    steel: ["None","20x40x2","40x40x4","60x40x4"]
+  }}
+};
+const MODULE=52, GLJ=22, CLEAT=126, GAP=70, F_TOG=600, EDGE=100, TOGCUT=50, INS_DED=115; // GLJ: glass = axis spacing - 22
+
+/* ================= ENGINE v0.2 (port of engine.py) ================= */
+function toggleD(pa,w,h){ const x=Math.min(w,h)/1000; return F_TOG/(pa*x/2)*1000; }
+function nSide(L,d){ const s=L-2*EDGE; return s<=0?2:Math.max(2,Math.ceil(s/d)+1); }
+
+function nameMembers(c){
+  const nM=c.bays.length+1, ys=[0];
+  for(const r of c.rows) ys.push(ys[ys.length-1]+r);
+  const levels=[26,...ys.slice(1,-1),c.H-26];
+  const mg={}, tg={}, gg={}, mMarks=[], tMarks=[];
+  for(let i=0;i<nM;i++){
+    const side = i===0?"RIGHT":(i===nM-1?"LEFT":"BOTH");
+    const k=c.mullion+"|"+c.H+"|"+side+"|"+levels.join(",");
+    if(!mg[k]) mg[k]={name:"M-"+String(Object.keys(mg).length+1).padStart(2,"0"),code:c.mullion,qty:0,
+      length_mm:c.H,machining:"cleat fixing @ levels ["+levels.join(", ")+"] mm, side: "+side};
+    mg[k].qty++; mMarks.push(mg[k].name);
+  }
+  const nLev=c.rows.length+1;
+  for(const bay of c.bays){
+    const cut=bay-MODULE, k=c.transom+"|"+cut;
+    if(!tg[k]) tg[k]={name:"TR-"+String(Object.keys(tg).length+1).padStart(2,"0"),code:c.transom,qty:0,
+      length_mm:cut,machining:"end prep both ends, toggle holes per distribution"};
+    tg[k].qty+=nLev; tMarks.push(tg[k].name);
+  }
+  for(const bay of c.bays) for(const rh of c.rows){
+    const w=bay-GLJ,h=rh-GLJ,k=w+"x"+h;
+    if(!gg[k]) gg[k]={name:"GL-"+String(Object.keys(gg).length+1).padStart(2,"0"),code:"IGU-"+c.infill+"mm",
+      qty:0,width_mm:w,height_mm:h};
+    gg[k].qty++;
+  }
+  return {mull:Object.values(mg), tran:Object.values(tg), glass:Object.values(gg), mMarks, tMarks};
+}
+
+function generateBOM(c){
+  const inf=DB.series[c.series].infills[c.infill];
+  const nM=c.bays.length+1, nLev=c.rows.length+1;
+  const nm=nameMembers(c);
+  const items={};
+  const add=(code,desc,qty,cut,unit)=>{ const k=code+"|"+(cut||"");
+    if(!items[k]) items[k]={code,description:desc,qty:0,cut_length_mm:cut||null,unit:unit||"Pcs"};
+    items[k].qty+=qty; };
+  const scr=Math.max(2,Math.ceil((CLEAT-2*28)/GAP)+1);
+  for(let i=0;i<nM;i++){
+    const conn=(i===0||i===nM-1)?nLev:nLev*2;
+    add(c.mullion,"Mullion "+c.mullion,1,c.H);
+    add("SG043","Isolator",1,c.H);
+    if(c.steel!=="None") add("STEEL-REINF","Steel tube "+c.steel+" S275 (no part code)",1,c.H);
+    add(inf.gasket,"Inner gasket "+inf.gsize,2,c.H,"LM");
+    add("TMX5017","External foam gasket",1,c.H,"LM");
+    add("FM093","Transom cleat",conn,CLEAT);
+    add("TVE101","Cleat screw CBLX SR2 4.8x16-C",conn*scr);
+  }
+  for(const bay of c.bays){ const t=bay-MODULE;
+    for(let l=0;l<nLev;l++){
+      add(c.transom,"Transom "+c.transom,1,t);
+      add(inf.gasket,"Inner gasket "+inf.gsize,2,t,"LM");
+      add("TMX5017","External foam gasket",1,t,"LM");
+      add("TCM014","Transom block end seal",2);
+      add("TVE101","Transom fixing screw CBLX SR2 4.8x16-C",4);
+    }}
+  let dGov=null;
+  for(const bay of c.bays){ const pw=bay-GLJ;          // toggles hold the GLASS -> glass dims
+    for(const rh of c.rows){ const ph=rh-GLJ, d=toggleD(c.wind,pw,ph);
+      dGov=dGov===null?d:Math.min(dGov,d);
+      const nw=nSide(pw,d), nh=nSide(ph,d), nt=2*(nw+nh);
+      add("TSP0066","Glass toggle (50mm)",nt,TOGCUT);
+      add("CZ34068","Toggle screw CBLX SR2 5.5x16-C",nt);
+      add("MX2424","Glass support (50mm)",2,TOGCUT);
+      if(inf.glazing==="double"){
+        add("LA024","IGU insert channel",2*nw,Math.round((pw-2*EDGE)/(nw-1)-INS_DED));
+        add("LA024","IGU insert channel",2*nh,Math.round((ph-2*EDGE)/(nh-1)-INS_DED));
+      }}}
+  const list=Object.values(items).sort((a,b)=>a.code.localeCompare(b.code)||(a.cut_length_mm||0)-(b.cut_length_mm||0));
+  const lm={};
+  for(const it of list) if(it.unit==="LM"||it.code==="LA024")
+    lm[it.code]=(lm[it.code]||0)+(it.cut_length_mm||0)*it.qty/1000;
+  Object.keys(lm).forEach(k=>lm[k]=Math.round(lm[k]*10)/10);
+  return { project:c.project, system:"TECHNAL "+c.series, inputs:c,
+    derived:{n_mullions:nM,n_transoms:c.bays.length*nLev,toggle_d_mm:Math.round(dGov*10)/10},
+    members:[...nm.mull,...nm.tran],
+    glass_list:nm.glass.map(g=>({...g,spec:inf.cfg})),
+    part_list:list, linear_meters:lm,
+    _marks:{mullions:nm.mMarks,transoms:nm.tMarks} };
+}
+
+/* ================= DXF: combined labeled drawing ================= */
+function makeDXF(c,b){
+  const md=DB.series[c.series].mullions[c.mullion].depth, td=DB.series[c.series].transoms[c.transom].depth;
+  const L=[],T=[], half=MODULE/2, xs=[0];
+  for(const x of c.bays) xs.push(xs[xs.length-1]+x);
+  const W=xs[xs.length-1], H=c.H;
+  const ys=[0]; for(const r of c.rows) ys.push(ys[ys.length-1]+r);
+  const mm=b._marks.mullions, tm=b._marks.transoms;
+  const gl={}; for(const g of b.glass_list) gl[g.width_mm+"x"+g.height_mm]=g.name;
+  const rect=(x1,y1,x2,y2,l)=>{L.push([x1,y1,x2,y1,l],[x2,y1,x2,y2,l],[x2,y2,x1,y2,l],[x1,y2,x1,y1,l]);};
+  // elevation
+  xs.forEach((xm,i)=>{
+    L.push([xm-half,0,xm-half,H,"MULLION"],[xm+half,0,xm+half,H,"MULLION"]);
+    T.push([xm+half+15,H*0.55,mm[i]+" "+c.mullion+" L="+H,55]);
+  });
+  ys.forEach((yb,k)=>{
+    let y1,y2;
+    if(k===0){y1=0;y2=MODULE;} else if(k===ys.length-1){y1=H-MODULE;y2=H;} else {y1=yb-half;y2=yb+half;}
+    for(let i=0;i<c.bays.length;i++){
+      const xa=xs[i]+half,xb=xs[i+1]-half;
+      L.push([xa,y1,xb,y1,"TRANSOM"],[xa,y2,xb,y2,"TRANSOM"]);
+      T.push([(xa+xb)/2,y2+25,tm[i]+" "+c.transom+" L="+Math.round(xb-xa),55]);
+    }});
+  for(let i=0;i<c.bays.length;i++)for(let j=0;j<c.rows.length;j++){
+    const w=c.bays[i]-GLJ,h=c.rows[j]-GLJ,cx=(xs[i]+xs[i+1])/2;
+    const yb=ys[j]+(j===0?MODULE:half), yt=ys[j+1]-(j===c.rows.length-1?MODULE:half), cy=(yb+yt)/2;
+    T.push([cx,cy+35,gl[w+"x"+h],70],[cx,cy-70,w+" x "+h,55]);
+  }
+  T.push([W/2,-250,"ELEVATION",100]);
+  // plan section below
+  const oy=-800-md;
+  xs.forEach((xm,i)=>{ rect(xm-half,oy,xm+half,oy+md,"SECTION-MULLION"); T.push([xm,oy-70,mm[i],55]); });
+  for(let i=0;i<c.bays.length;i++) L.push([xs[i]+half,oy+md-8,xs[i+1]-half,oy+md-8,"GLASS"]);
+  T.push([W/2,oy-250,"PLAN SECTION - "+c.mullion+" "+md+"x"+MODULE,100]);
+  // vertical section right
+  const ox=W+800;
+  ys.forEach((yb,k)=>{
+    let y1,y2;
+    if(k===0){y1=0;y2=MODULE;} else if(k===ys.length-1){y1=H-MODULE;y2=H;} else {y1=yb-half;y2=yb+half;}
+    rect(ox,y1,ox+td,y2,"SECTION-TRANSOM");
+    T.push([ox+td+30,(y1+y2)/2,c.transom+" level "+Math.round(yb),50]);
+  });
+  L.push([ox+td-8,0,ox+td-8,H,"GLASS"]);
+  T.push([ox+td/2,-250,"VERTICAL SECTION - "+c.transom+" "+td+"x"+MODULE,100]);
+  let d="0\nSECTION\n2\nENTITIES\n";
+  for(const[x1,y1,x2,y2,l]of L) d+=`0\nLINE\n8\n${l}\n10\n${x1}\n20\n${y1}\n11\n${x2}\n21\n${y2}\n`;
+  for(const[tx,ty,s,h]of T) d+=`0\nTEXT\n8\nLABEL\n10\n${tx}\n20\n${ty}\n40\n${h}\n1\n${s}\n72\n1\n11\n${tx}\n21\n${ty}\n`;
+  return d+"0\nENDSEC\n0\nEOF\n";
+}
+
+/* ================= SVG: combined drawing (elevation + plan + section) ================= */
+function svgDrawing(c,b){
+  const md=DB.series[c.series].mullions[c.mullion].depth, td=DB.series[c.series].transoms[c.transom].depth;
+  const half=MODULE/2, xs=[0]; for(const x of c.bays) xs.push(xs[xs.length-1]+x);
+  const W=xs[xs.length-1]+MODULE, H=c.H;
+  const ys=[0]; for(const r of c.rows) ys.push(ys[ys.length-1]+r);
+  const mm=b._marks.mullions, tm=b._marks.transoms;
+  const gl={}; for(const g of b.glass_list) gl[g.width_mm+"x"+g.height_mm]=g.name;
+  // layout: elevation at (20,20); section right; plan below
+  const s=Math.min(760/W, 520/H);
+  const exO=20+half*s, eyT=30;
+  const X=x=>exO+x*s, Y=y=>eyT+(H-y)*s;
+  let g="";
+  const rc=(x,y,w,h,f)=>g+=`<rect x="${X(x)}" y="${Y(y+h)}" width="${w*s}" height="${h*s}" fill="${f}" stroke="#333" stroke-width="0.6"/>`;
+  // mullions + marks
+  xs.forEach((xm,i)=>{ rc(xm-half,0,MODULE,H,"#b9c8d6");
+    g+=`<text x="${X(xm)}" y="${Y(H)+ -6}" font-size="10" text-anchor="middle" fill="#06c">${mm[i]} L=${H}</text>`; });
+  // transoms + marks
+  ys.forEach((yb,k)=>{
+    let y1; if(k===0)y1=0; else if(k===ys.length-1)y1=H-MODULE; else y1=yb-half;
+    for(let i=0;i<c.bays.length;i++){
+      rc(xs[i]+half,y1,c.bays[i]-MODULE,MODULE,"#b9c8d6");
+      g+=`<text x="${X(xs[i]+c.bays[i]/2)}" y="${Y(y1+MODULE)-2}" font-size="9" text-anchor="middle" fill="#067">${tm[i]} L=${c.bays[i]-MODULE}</text>`;
+    }});
+  // glass panels + codes + sizes
+  for(let i=0;i<c.bays.length;i++)for(let j=0;j<c.rows.length;j++){
+    const w=c.bays[i]-MODULE, gw=c.bays[i]-GLJ, gh=c.rows[j]-GLJ;   // rect = daylight, label = glass size
+    const yb=ys[j]+(j===0?MODULE:half), yt=ys[j+1]-(j===c.rows.length-1?MODULE:half);
+    rc(xs[i]+half,yb,w,yt-yb,"#dff0fa");
+    g+=`<text x="${X(xs[i]+c.bays[i]/2)}" y="${Y((yb+yt)/2)-4}" font-size="12" font-weight="bold" text-anchor="middle" fill="#069">${gl[gw+"x"+gh]}</text>`;
+    g+=`<text x="${X(xs[i]+c.bays[i]/2)}" y="${Y((yb+yt)/2)+10}" font-size="10" text-anchor="middle" fill="#456">${gw} x ${gh}</text>`;
+  }
+  g+=`<text x="${X(W/2-half)}" y="${Y(0)+22}" font-size="13" font-weight="bold" text-anchor="middle" fill="#234">ELEVATION</text>`;
+  // ---- plan section (below) ----
+  const pyT=eyT+H*s+60, ps=Math.min(s*1.6, 0.5);
+  xs.forEach((xm,i)=>{
+    g+=`<rect x="${X(xm-half)}" y="${pyT}" width="${MODULE*s}" height="${md*ps}" fill="#b9c8d6" stroke="#333"/>`;
+    g+=`<text x="${X(xm)}" y="${pyT+md*ps+14}" font-size="10" text-anchor="middle" fill="#06c">${mm[i]}</text>`; });
+  for(let i=0;i<c.bays.length;i++)
+    g+=`<line x1="${X(xs[i]+half)}" y1="${pyT+(md-8)*ps}" x2="${X(xs[i+1]-half)}" y2="${pyT+(md-8)*ps}" stroke="#3da9fc" stroke-width="2"/>`;
+  g+=`<text x="${X(W/2-half)}" y="${pyT+md*ps+34}" font-size="13" font-weight="bold" text-anchor="middle" fill="#234">PLAN SECTION - ${c.mullion} ${md}x${MODULE}</text>`;
+  // ---- vertical section (right) ----
+  const sxL=exO+ (W-MODULE)*s + 70, ss3=2;
+  ys.forEach((yb,k)=>{
+    let y1,y2;
+    if(k===0){y1=0;y2=MODULE;} else if(k===ys.length-1){y1=H-MODULE;y2=H;} else {y1=yb-half;y2=yb+half;}
+    g+=`<rect x="${sxL}" y="${Y(y2)}" width="${td*s*ss3}" height="${(y2-y1)*s}" fill="#b9c8d6" stroke="#333"/>`;
+    g+=`<text x="${sxL+td*s*ss3+6}" y="${Y((y1+y2)/2)+4}" font-size="9" fill="#067">${c.transom}</text>`;
+  });
+  g+=`<line x1="${sxL+(td-8)*s*ss3}" y1="${Y(H)}" x2="${sxL+(td-8)*s*ss3}" y2="${Y(0)}" stroke="#3da9fc" stroke-width="2"/>`;
+  g+=`<text x="${sxL}" y="${Y(0)+22}" font-size="13" font-weight="bold" fill="#234">VERT. SECTION</text>`;
+  const totW=sxL+td*s*ss3+90, totH=pyT+md*ps+50;
+  return `<svg width="${totW}" height="${totH}">${g}</svg>
+    <p class="hint">Marks: M-xx mullions / TR-xx transoms / GL-xx glass. Same mark = same profile + length + CNC machining. Glass size = axis spacing - 22mm (both directions).</p>`;
+}
+
+/* ================= CHAT FLOW ================= */
+const msgs=document.getElementById("msgs"), opts=document.getElementById("opts"),
+      inp=document.getElementById("inp"), views=document.getElementById("views");
+const cfg={ project:"", series:"", infill:"", mullion:"", transom:"", steel:"None", wind:0, H:0, bays:[], rows:[] };
+let bom=null, view="draw";
+
+function say(t){ const d=document.createElement("div"); d.className="m bot"; d.textContent=t; msgs.appendChild(d); msgs.scrollTop=msgs.scrollHeight; }
+function echo(t){ const d=document.createElement("div"); d.className="m usr"; d.textContent=t; msgs.appendChild(d); msgs.scrollTop=msgs.scrollHeight; }
+function buttons(arr){ opts.innerHTML=""; arr.forEach(o=>{ const b=document.createElement("button"); b.textContent=o; b.onclick=()=>handle(o); opts.appendChild(b); }); }
+function parseList(t){
+  const out=[];
+  for(const p of t.split(/[, ]+/).filter(Boolean)){
+    const m=p.match(/^(\d+)[xX*](\d+(?:\.\d+)?)$/);
+    if(m){ for(let i=0;i<+m[1];i++) out.push(+m[2]); }
+    else if(!isNaN(+p)) out.push(+p);
+    else return null;
+  }
+  return out.length?out:null;
+}
+const steps=[
+ { q:()=>{ say("Welcome! Which system brand do you want to use?"); buttons(Object.keys(DB.brands)); },
+   a:t=>{ const b=t.toUpperCase(); if(!DB.brands[b]){ say("Available: "+Object.keys(DB.brands).join(", ")); return false; } cfg.brand=b; return true; } },
+ { q:()=>{ say("Available series for "+cfg.brand+":"); buttons(DB.brands[cfg.brand]); },
+   a:t=>{ const s=DB.brands[cfg.brand].find(x=>x.toLowerCase().includes(t.toLowerCase())); if(!s){ say("Pick a listed series."); return false; } cfg.series=s; return true; } },
+ { q:()=>{ say("What infill (glass) thickness in mm?"); buttons(Object.keys(DB.series[cfg.series].infills)); },
+   a:t=>{ const k=t.replace("mm","").trim(); const inf=DB.series[cfg.series].infills[k];
+          if(!inf){ say("Available: "+Object.keys(DB.series[cfg.series].infills).join(", ")+" mm"); return false; }
+          cfg.infill=k; say("-> "+inf.cfg+" | inner gasket "+inf.gasket+" "+inf.gsize+" | "+inf.glazing+" glazing"); return true; } },
+ { q:()=>{ say("Mullion profile?"); buttons(Object.keys(DB.series[cfg.series].mullions)); },
+   a:t=>{ const k=t.toUpperCase().trim(); if(!DB.series[cfg.series].mullions[k]){ say("Available: "+Object.keys(DB.series[cfg.series].mullions).join(", ")); return false; } cfg.mullion=k; return true; } },
+ { q:()=>{ say("Transom profile?"); buttons(Object.keys(DB.series[cfg.series].transoms)); },
+   a:t=>{ const k=t.toUpperCase().trim(); if(!DB.series[cfg.series].transoms[k]){ say("Available: "+Object.keys(DB.series[cfg.series].transoms).join(", ")); return false; } cfg.transom=k; return true; } },
+ { q:()=>{ say("Steel reinforcement inside mullion?"); buttons(DB.series[cfg.series].steel); },
+   a:t=>{ const k=DB.series[cfg.series].steel.find(x=>x.toLowerCase()===t.toLowerCase()); if(!k){ say("Choose: "+DB.series[cfg.series].steel.join(", ")); return false; } cfg.steel=k; return true; } },
+ { q:()=>{ say("Design wind load in Pa? (e.g. 1800)"); buttons(["1200","1500","1800","2400"]); },
+   a:t=>{ const v=+t; if(!(v>0)){ say("Enter a positive number in Pa."); return false; } cfg.wind=v; return true; } },
+ { q:()=>{ say("Mullion length (frame height) in mm?"); buttons(["3128","3065"]); },
+   a:t=>{ const v=+t; if(!(v>200)){ say("Enter height in mm."); return false; } cfg.H=v; return true; } },
+ { q:()=>{ say("Bay spacings left to right, axis to axis, in mm.\nFormats: 975,975,1200  or  4x1200"); buttons(["975,975,1200,1200","4x1200"]); },
+   a:t=>{ const v=parseList(t); if(!v){ say("Could not read that - try e.g. 975,975,1200"); return false; } cfg.bays=v; return true; } },
+ { q:()=>{ say("Row heights bottom to top in mm (must sum to "+cfg.H+").\nTransoms at EVERY boundary incl. head & sill."); buttons(cfg.H===3128?["1000,1128,1000"]:[]); },
+   a:t=>{ const v=parseList(t); if(!v){ say("Could not read that."); return false; }
+          const s=v.reduce((a,b)=>a+b,0); if(Math.abs(s-cfg.H)>1){ say("Sum = "+s+" but mullion length = "+cfg.H+"."); return false; }
+          cfg.rows=v; return true; } },
+ { q:()=>{ say("Project name / elevation reference?"); buttons(["Demo"]); },
+   a:t=>{ cfg.project=t; finish(); return true; } }
+];
+let step=0;
+function handle(t){
+  echo(t); opts.innerHTML="";
+  if(steps[step].a(t)){ step++; if(step<steps.length) steps[step].q(); }
+  else steps[step].q();
+}
+document.getElementById("send").onclick=()=>{ if(inp.value.trim()){ handle(inp.value.trim()); inp.value=""; } };
+inp.addEventListener("keydown",e=>{ if(e.key==="Enter"&&inp.value.trim()){ handle(inp.value.trim()); inp.value=""; } });
+
+function finish(){
+  bom=generateBOM(cfg);
+  const nNames=bom.members.length, nGl=bom.glass_list.length;
+  say("Done. "+bom.derived.n_mullions+" mullions, "+bom.derived.n_transoms+" transoms, "+nNames+" unique member marks, "+nGl+" glass types. Toggle d = "+bom.derived.toggle_d_mm+"mm.\nDrawing + part list on the right.");
+  buttons(["Start again"]);
+  steps.push({ q:()=>{}, a:t=>{ if(/start/i.test(t)) location.reload(); return false; } });
+  render();
+}
+
+/* ================= RENDER ================= */
+document.getElementById("tabs").onclick=e=>{
+  if(!e.target.dataset.v) return;
+  document.querySelectorAll("#tabs div").forEach(d=>d.classList.remove("on"));
+  e.target.classList.add("on"); view=e.target.dataset.v; render();
+};
+function dl(name,content,mime){
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob([content],{type:mime})); a.download=name; a.click();
+}
+function render(){
+  if(!bom){ views.innerHTML='<p class="hint">Answer the assistant on the left - drawing and part list appear here.</p>'; return; }
+  if(view==="draw"){ views.innerHTML=svgDrawing(cfg,bom); return; }
+  if(view==="d3"){ render3D(); return; }
+  if(view==="gcl"){ renderGCL(); return; }
+  if(view==="fwr"){ renderFWR(); return; }
+  const mem=bom.members.map(m=>`<tr><td><b>${m.name}</b></td><td>${m.code}</td><td>${m.qty}</td><td>${m.length_mm}</td><td>${m.machining}</td></tr>`).join("");
+  const gls=bom.glass_list.map(g=>`<tr><td><b>${g.name}</b></td><td>${g.code}</td><td>${g.qty}</td><td>${g.width_mm}</td><td>${g.height_mm}</td><td>${g.spec}</td></tr>`).join("");
+  const rows=bom.part_list.map(it=>`<tr><td>${it.code}</td><td>${it.description}</td><td>${it.qty}</td><td>${it.cut_length_mm??"-"}</td><td>${it.unit}</td></tr>`).join("");
+  const lm=Object.entries(bom.linear_meters).map(([k,v])=>k+": "+v+" LM").join(" | ");
+  views.innerHTML=`
+    <h3>Members (unique marks)</h3>
+    <table><tr><th>Name</th><th>Code</th><th>Qty</th><th>Length (mm)</th><th>CNC / machining</th></tr>${mem}</table>
+    <h3>Glass list</h3>
+    <table><tr><th>Name</th><th>Code</th><th>Qty</th><th>Width (mm)</th><th>Height (mm)</th><th>Spec</th></tr>${gls}</table>
+    <h3>Bulk part list</h3>
+    <table><tr><th>Code</th><th>Description</th><th>Qty</th><th>Cut (mm)</th><th>Unit</th></tr>${rows}</table>
+    <p class="hint">${lm}</p>
+    <button class="dl" id="dlj">Download BOM .json</button>
+    <button class="dl" id="dld">Download drawing .dxf</button>
+    <p class="hint">Production pipeline: the BOM .json above carries this design's inputs.
+    Run <b>python3 run_pipeline.py &lt;that file&gt;</b> to generate the dimensioned
+    production DXF (elevation + plan + vertical section) and the machined .stp solids
+    (one per member mark) into <b>output/&lt;project&gt;/</b>.</p>`;
+  document.getElementById("dlj").onclick=()=>{
+    const pub={...bom}; delete pub._marks;
+    dl((cfg.project||"facade")+"-bom.json", JSON.stringify(pub,null,2), "application/json"); };
+  document.getElementById("dld").onclick=()=>dl((cfg.project||"facade")+"-drawing.dxf", makeDXF(cfg,bom), "application/dxf");
+}
+/* ================= 3D MODEL (Three.js, parametric boxes) ================= */
+let V3=null, v3Key="";
+function ensure3D(){
+  if(V3) return;
+  const el=document.createElement("div"); el.style.cssText="position:relative;width:100%;height:100%;min-height:560px";
+  const canvas=document.createElement("canvas"); canvas.style.cssText="width:100%;height:100%;display:block;border-radius:8px;background:#0f1419";
+  const bar=document.createElement("div");
+  bar.style.cssText="position:absolute;top:10px;left:10px;background:#1a222cdd;border:1px solid #2c3a48;border-radius:8px;padding:8px 10px;font-size:12px";
+  bar.innerHTML=`<label><input type="checkbox" id="t3M" checked> Mullions</label>
+    &nbsp; <label><input type="checkbox" id="t3T" checked> Transoms</label>
+    &nbsp; <label><input type="checkbox" id="t3G" checked> Glass</label>
+    &nbsp; <button id="t3R" style="background:#3da9fc;border:0;border-radius:6px;padding:3px 9px;color:#04111c;font-weight:600;cursor:pointer">Reset</button>`;
+  const info=document.createElement("div"); info.id="t3info";
+  info.style.cssText="position:absolute;top:10px;right:10px;background:#1a222cdd;border:1px solid #2c3a48;border-radius:8px;padding:8px 12px;font-size:12px;display:none";
+  const help=document.createElement("div");
+  help.style.cssText="position:absolute;bottom:8px;left:10px;color:#8aa0b4;font-size:11px";
+  help.textContent="drag = rotate · wheel = zoom · right-drag = pan · click a part";
+  el.appendChild(canvas); el.appendChild(bar); el.appendChild(info); el.appendChild(help);
+  const renderer=new THREE.WebGLRenderer({canvas,antialias:true});
+  const scene=new THREE.Scene(); scene.background=new THREE.Color(0x0f1419);
+  const cam=new THREE.PerspectiveCamera(45,1,0.01,1000);
+  scene.add(new THREE.AmbientLight(0xffffff,0.6));
+  const d1=new THREE.DirectionalLight(0xffffff,0.8); d1.position.set(1,2,3); scene.add(d1);
+  const d2=new THREE.DirectionalLight(0xffffff,0.3); d2.position.set(-2,1,-2); scene.add(d2);
+  const groups={M:new THREE.Group(),T:new THREE.Group(),G:new THREE.Group()};
+  Object.values(groups).forEach(g=>scene.add(g));
+  V3={el,canvas,renderer,scene,cam,groups,pickable:[],sel:null,
+      dist:1,yaw:0.6,pitch:0.25,panX:0,panY:0,target:new THREE.Vector3()};
+  const S=0.001;
+  function updateCam(){
+    const t=V3.target,tx=t.x+V3.panX,ty=t.y+V3.panY,tz=t.z;
+    V3.cam.position.set(tx+V3.dist*Math.cos(V3.pitch)*Math.sin(V3.yaw),
+                        ty+V3.dist*Math.sin(V3.pitch),
+                        tz+V3.dist*Math.cos(V3.pitch)*Math.cos(V3.yaw));
+    V3.cam.lookAt(tx,ty,tz);
+  }
+  V3.updateCam=updateCam;
+  let drag=null,lx=0,ly=0,moved=0;
+  canvas.addEventListener("mousedown",e=>{drag=e.button===2?"pan":"rot";lx=e.clientX;ly=e.clientY;moved=0;e.preventDefault();});
+  addEventListener("mouseup",()=>drag=null);
+  addEventListener("mousemove",e=>{
+    if(!drag)return;const dx=e.clientX-lx,dy=e.clientY-ly;lx=e.clientX;ly=e.clientY;moved+=Math.abs(dx)+Math.abs(dy);
+    if(drag==="rot"){V3.yaw-=dx*0.008;V3.pitch=Math.max(-1.45,Math.min(1.45,V3.pitch+dy*0.008));}
+    else{V3.panX-=dx*V3.dist*0.0012;V3.panY+=dy*V3.dist*0.0012;}
+    updateCam();
+  });
+  canvas.addEventListener("wheel",e=>{V3.dist*=(1+Math.sign(e.deltaY)*0.1);V3.dist=Math.max(0.2,V3.dist);updateCam();e.preventDefault();},{passive:false});
+  canvas.addEventListener("contextmenu",e=>e.preventDefault());
+  const ray=new THREE.Raycaster(),m2=new THREE.Vector2();
+  canvas.addEventListener("click",e=>{
+    if(moved>4)return;const r=canvas.getBoundingClientRect();
+    m2.x=((e.clientX-r.left)/r.width)*2-1; m2.y=-((e.clientY-r.top)/r.height)*2+1;
+    ray.setFromCamera(m2,V3.cam);
+    const hits=ray.intersectObjects(V3.pickable.filter(o=>o.parent.visible),false);
+    if(V3.sel) V3.sel.material.emissive.setHex(0x000000);
+    if(hits.length){
+      V3.sel=hits[0].object; V3.sel.material.emissive=new THREE.Color(0xffaa00); V3.sel.material.emissiveIntensity=0.6;
+      const u=V3.sel.userData;
+      info.style.display="block";
+      info.innerHTML=`<b style="color:#3da9fc">${u.mark}</b><br>Type: ${u.kind}<br>Code: ${u.code}<br>${u.dim}`;
+    } else { V3.sel=null; info.style.display="none"; }
+  });
+  bar.querySelector("#t3M").onchange=e=>groups.M.visible=e.target.checked;
+  bar.querySelector("#t3T").onchange=e=>groups.T.visible=e.target.checked;
+  bar.querySelector("#t3G").onchange=e=>groups.G.visible=e.target.checked;
+  bar.querySelector("#t3R").onclick=()=>{V3.dist=V3.fit;V3.yaw=0.6;V3.pitch=0.25;V3.panX=V3.panY=0;updateCam();};
+  function loop(){requestAnimationFrame(loop);
+    if(!V3.el.isConnected) return;
+    const w=V3.el.clientWidth,h=V3.el.clientHeight;
+    if(w&&h&&(canvas.width!==w||canvas.height!==h)){renderer.setSize(w,h,false);V3.cam.aspect=w/h;V3.cam.updateProjectionMatrix();}
+    renderer.render(scene,V3.cam);
+  }
+  loop();
+}
+function build3D(){
+  const S=0.001, MOD=52, MD=140, TD=139, GLJ=22;
+  const g=V3.groups; ["M","T","G"].forEach(k=>{while(g[k].children.length)g[k].remove(g[k].children[0]);});
+  V3.pickable=[];
+  const xs=[0]; for(const b of cfg.bays) xs.push(xs[xs.length-1]+b);
+  const W=xs[xs.length-1], H=cfg.H;
+  const ys=[0]; for(const r of cfg.rows) ys.push(ys[ys.length-1]+r);
+  const mm=bom._marks.mullions, tm=bom._marks.transoms;
+  const matM=new THREE.MeshStandardMaterial({color:0x6f86c6,metalness:.4,roughness:.5});
+  const matT=new THREE.MeshStandardMaterial({color:0x5fae7a,metalness:.4,roughness:.5});
+  const matG=new THREE.MeshStandardMaterial({color:0x9fd6ef,metalness:.1,roughness:.05,transparent:true,opacity:.32,side:THREE.DoubleSide});
+  const half=MOD/2;
+  function add(grp,geo,mat,x,y,z,ud){const me=new THREE.Mesh(geo,mat.clone());me.position.set(x*S,y*S,z*S);me.userData=ud;grp.add(me);V3.pickable.push(me);}
+  // mullions
+  xs.forEach((xm,i)=>{
+    const geo=new THREE.BoxGeometry(MOD*S,H*S,MD*S);
+    add(g.M,geo,matM,xm,H/2,0,{mark:mm[i],kind:"Mullion",code:cfg.mullion,dim:"Length: "+H+" mm"});
+  });
+  // transoms at every level incl head & sill
+  ys.forEach((yb,k)=>{
+    let yc; if(k===0)yc=half; else if(k===ys.length-1)yc=H-half; else yc=yb;
+    for(let i=0;i<cfg.bays.length;i++){
+      const L=cfg.bays[i]-MOD, cx=(xs[i]+xs[i+1])/2;
+      const geo=new THREE.BoxGeometry(L*S,MOD*S,TD*S);
+      add(g.T,geo,matT,cx,yc,0,{mark:tm[i],kind:"Transom",code:cfg.transom,dim:"Length: "+L+" mm"});
+    }
+  });
+  // glass
+  const glByName={}; bom.glass_list.forEach(x=>glByName[x.width_mm+"x"+x.height_mm]=x);
+  for(let i=0;i<cfg.bays.length;i++)for(let j=0;j<cfg.rows.length;j++){
+    const gw=cfg.bays[i]-GLJ, gh=cfg.rows[j]-GLJ, cx=(xs[i]+xs[i+1])/2, cy=(ys[j]+ys[j+1])/2;
+    const info=glByName[gw+"x"+gh];
+    const geo=new THREE.BoxGeometry(gw*S,gh*S,28*S);
+    add(g.G,geo,matG,cx,cy,70,{mark:info?info.name:"GL",kind:"Glass",code:cfg.infill+"mm IGU",dim:gw+" x "+gh+" mm"});
+  }
+  V3.target.set(W/2*S,H/2*S,0);
+  V3.fit=Math.max(W,H)*S*1.7; V3.dist=V3.fit; V3.yaw=0.6; V3.pitch=0.22; V3.panX=V3.panY=0;
+  V3.updateCam();
+}
+function render3D(){
+  views.innerHTML="";
+  ensure3D();
+  const key=JSON.stringify([cfg.bays,cfg.rows,cfg.H,cfg.mullion,cfg.transom,cfg.infill]);
+  if(key!==v3Key){ build3D(); v3Key=key; }
+  views.appendChild(V3.el);
+}
+
+/* ================= GCL (Glass Cutting List) ================= */
+const gclFields={
+  project_name:"",project_code:"________",client_ref:"________",dome_ref:"________",
+  job_number:"________",issue_date:"________",ref_number:"________",
+  company:"DOME",tagline:"FACADE DESIGN HOUSE",
+  glass_type:"________ ( NON ACCESSABLE PANELS )",
+  outer_pane:"________ Heat Strengthened Glass Outer Panes",
+  airspacer:"16mm - Air Spacer With U-Channel",
+  inner_pane:"________ Clear Fully Tempered Glass",
+  edge:"Flat Polished",tempering:"HS",notching:"None",
+  outer_mm:8,air_mm:16,inner_mm:6,u_insert:"TMX2422 / LA024",
+  prepared_by:"________",checked_by:"________",approved_by:"________",date:"________"
+};
+function glassRows(){
+  return bom.glass_list.map((g,i)=>({code:g.name,width:g.width_mm,height:g.height_mm,qty:g.qty,
+    dwg_ref:"SKETCH-"+String(i+1).padStart(3,"0"),make_up:"________",
+    edge:gclFields.edge,tempering:gclFields.tempering,notching:gclFields.notching,remarks:""}));
+}
+function renderGCL(){
+  if(!gclFields.project_name) gclFields.project_name=cfg.project||"________";
+  const f=gclFields, rows=glassRows();
+  const tot=rows.reduce((a,g)=>a+g.width*g.height/1e6*g.qty,0);
+  const qty=rows.reduce((a,g)=>a+g.qty,0);
+  const fld=(k,lbl)=>`<label style="display:block;margin:4px 0;font-size:12px;color:#8aa0b4">${lbl}<br>
+    <input data-gcl="${k}" value="${String(f[k]).replace(/"/g,'&quot;')}" style="width:100%;background:#0d141b;border:1px solid #2c3a48;border-radius:6px;color:#e8eef4;padding:6px"></label>`;
+  const tbl=rows.map((g,i)=>`<tr><td>${i+1}</td><td><b>${g.code}</b></td><td>${g.width}</td><td>${g.height}</td><td>${g.qty}</td><td>${(g.width*g.height/1e6*g.qty).toFixed(4)}</td><td>${g.dwg_ref}</td></tr>`).join("");
+  views.innerHTML=`
+    <h3>GCL - Glass Cutting List  (${rows.length} glass types, ${qty} panels, ${tot.toFixed(2)} m²)</h3>
+    <div style="display:flex;gap:18px;flex-wrap:wrap">
+      <div style="flex:1;min-width:260px">
+        <h3>Project info</h3>
+        ${fld("project_name","Project name")}${fld("project_code","Project code")}
+        ${fld("client_ref","Client Ref#")}${fld("dome_ref","Dome Ref#")}
+        ${fld("job_number","Job number")}${fld("issue_date","Issue date")}${fld("ref_number","Ref number")}
+      </div>
+      <div style="flex:1;min-width:260px">
+        <h3>Glass make-up & finish</h3>
+        ${fld("glass_type","Glass type")}${fld("outer_pane","Outer pane")}
+        ${fld("airspacer","Airspacer / PVB")}${fld("inner_pane","Inner pane")}
+        ${fld("edge","Edge work")}${fld("tempering","Tempering")}${fld("notching","Notching & holes")}
+        ${fld("outer_mm","Outer pane thickness (mm)")}${fld("air_mm","Air spacer (mm)")}${fld("inner_mm","Inner pane thickness (mm)")}${fld("u_insert","U-insert code")}
+      </div>
+      <div style="flex:1;min-width:220px">
+        <h3>Sign-off</h3>
+        ${fld("prepared_by","Prepared by")}${fld("checked_by","Checked by")}${fld("approved_by","Approved by")}${fld("date","Date")}
+      </div>
+    </div>
+    <h3>Cutting list preview</h3>
+    <table><tr><th>Sl</th><th>Glass Code</th><th>Width</th><th>Height</th><th>Qty</th><th>Sqm</th><th>Dwg Ref</th></tr>${tbl}</table>
+    <button class="dl" id="gclpdf">Export GCL PDF</button>
+    <p class="hint">PDF = Fabrication Order cover + cutting-list table + one dimensioned page per glass type.</p>`;
+  views.querySelectorAll("[data-gcl]").forEach(el=>el.oninput=e=>{ gclFields[e.target.dataset.gcl]=e.target.value; });
+  document.getElementById("gclpdf").onclick=exportGCL;
+}
+function exportGCL(){
+  const { jsPDF }=window.jspdf;
+  const f=gclFields, rows=glassRows();
+  const GN="#cfe2c0",GD="#7faf5a",GR="#d9d9d9",YEL="#ffff66",ORG="#fbe2cf",BLK="#000000";
+  const doc=new jsPDF({orientation:"portrait",unit:"mm",format:"a4"});
+  const tot=rows.reduce((a,g)=>a+g.width*g.height/1e6*g.qty,0), qty=rows.reduce((a,g)=>a+g.qty,0);
+  const box=(x,y,w,h,fill)=>{ if(fill){doc.setFillColor(fill);} doc.setDrawColor("#333");doc.setLineWidth(0.2); doc.rect(x,y,w,h,fill?"FD":"S"); };
+  const T=(x,y,s,o={})=>{ doc.setFontSize(o.size||8); doc.setFont("helvetica",o.bold?"bold":"normal"); doc.setTextColor(o.color||BLK); doc.text(String(s),x,y,{align:o.align||"left"}); };
+  const lab=(x,y,w,h,l,v,frac=0.42,fill=GN)=>{ box(x,y,w*frac,h,fill); box(x+w*frac,y,w*(1-frac),h,"#ffffff"); T(x+1.6,y+h/2+1.2,l,{bold:true}); T(x+w*frac+2,y+h/2+1.2,v); };
+
+  // ---- PAGE 1: FWR cover ----
+  let x0=18,x1=192,y=16;
+  const colL=(x1-x0)*0.46, rh=8.5;
+  [["Client Ref#",f.client_ref],["Dome Ref#",f.dome_ref],["Revision","00"],["Date of submission",f.date]].forEach((r,i)=>lab(x0,y+i*rh,colL,rh,r[0],r[1]));
+  const cx0=x0+colL, cw=(x1-x0)-colL;
+  box(cx0,y,cw*0.62,rh*4,"#ffffff"); T(cx0+cw*0.31,y+rh*1.9,"Fabrication Order",{size:15,bold:true,align:"center"}); T(cx0+cw*0.31,y+rh*2.7,"(FWR)",{size:12,bold:true,align:"center"});
+  box(cx0+cw*0.62,y,cw*0.38,rh*4,"#ffffff"); T(cx0+cw*0.81,y+rh*1.8,f.company,{size:18,bold:true,color:GD,align:"center"}); T(cx0+cw*0.81,y+rh*2.5,f.tagline,{size:6,align:"center"});
+  y+=rh*4+8;
+  [["Project Code:",f.project_code],["Project Name:",f.project_name],["Location :","________"],["Fabrication Type:","Glass"],["Description :","Glass Cutting List for "+f.project_name]].forEach((r,i)=>lab(x0,y+i*7,x1-x0,7,r[0],r[1],0.22));
+  y+=7*5+8;
+  box(x0,y,x1-x0,7,GN); T(x0+2,y+4.6,"Content Check list",{size:9,bold:true}); y+=7;
+  [["1","Total Quantity",qty+" Panels"],["2","Total Area",tot.toFixed(2)+" m2"],["3","Material Type & Colour","GLASS, Finish: (N/A)"],["4","Area of Application","________"],["5","Approved Shop Drawing","Included in cutting list"],["6","Material Submittal","AS PER SHOP DRAWING"],["7","Structural Calculation","________"],["8","Optimization","N/A"]].forEach(r=>{
+    box(x0,y,8,8,"#ffffff");T(x0+4,y+5,r[0],{align:"center"});
+    box(x0+8,y,48,8,"#ffffff");T(x0+10,y+5,r[1],{bold:true});
+    box(x0+56,y,(x1-x0)-56,8,"#ffffff");T(x0+58,y+5,r[2]); y+=8; });
+  y+=8; const half=(x1-x0)/2;
+  box(x0,y,half,7,ORG);T(x0+half/2,y+4.6,"Preparing",{bold:true,align:"center"});
+  box(x0+half,y,half,7,ORG);T(x0+half+half/2,y+4.6,"Approval",{bold:true,align:"center"}); y+=7;
+  box(x0,y,half,22);box(x0+half,y,half/2,22);box(x0+half+half/2,y,half/2,22);
+  T(x0+2,y+5,"Prepared By : "+f.prepared_by);T(x0+2,y+19,"Date: "+f.date);
+  T(x0+half+2,y+5,"Checked By : "+f.checked_by);T(x0+half+half/2+2,y+5,"Approved By : "+f.approved_by);
+
+  // ---- PAGE 2: cutting list (landscape) ----
+  doc.addPage("a4","landscape"); const LW=297,LH=210; x0=12;x1=LW-12;y=16;
+  T(x0,y,"GLASS CUTTING LIST",{size:14,bold:true}); T(x1,y,f.company,{size:14,bold:true,color:GD,align:"right"}); y+=8;
+  const cwL=x1-x0;
+  [["Project Name :",f.project_name,"Job Number :",f.job_number],["Total Qty.:",qty+" Panels","Total Sqm.:",tot.toFixed(2)+" m2"],["Glass Type :",f.glass_type,"Issue Date :",f.issue_date],["Outer Pane :",f.outer_pane,"Ref.Number :",f.ref_number],["Airspacer/PVB :",f.airspacer,"Del.Location :","SITE"],["Inner Pane :",f.inner_pane,"",""]].forEach(r=>{
+    lab(x0,y,cwL*0.62,6.5,r[0],r[1],0.18); if(r[2]) lab(x0+cwL*0.62,y,cwL*0.38,6.5,r[2],r[3],0.34); else box(x0+cwL*0.62,y,cwL*0.38,6.5,"#ffffff"); y+=6.5; });
+  y+=6;
+  const cols=[["Sl",0.05],["Glass Code",0.16],["Width",0.10],["Height",0.10],["Qty.",0.07],["Sqm.",0.10],["Glass Cutting Dwg. Ref.",0.22],["Remarks",0.20]];
+  let cx=x0; cols.forEach(c=>{ box(cx,y,cwL*c[1],7,GR); T(cx+cwL*c[1]/2,y+4.6,c[0],{bold:true,align:"center"}); cx+=cwL*c[1]; }); y+=7;
+  rows.forEach((g,i)=>{ const v=[i+1,g.code,g.width,g.height,g.qty,(g.width*g.height/1e6*g.qty).toFixed(4),g.dwg_ref,g.remarks]; cx=x0;
+    cols.forEach((c,j)=>{ box(cx,y,cwL*c[1],7,"#ffffff"); const ctr=[0,2,3,4,5].includes(j); T(ctr?cx+cwL*c[1]/2:cx+2,y+4.6,v[j],{align:ctr?"center":"left"}); cx+=cwL*c[1]; }); y+=7; });
+  y+=8; box(x0,y,cwL,7,YEL); T(x0+cwL/2,y+4.6,"This Section only for WT Reference  -  Notching & Holes: provide detailed drawings  |  Edge: Flat/Polished/Round/Bull-nose/Mitred/Beveled  |  Temper: ANN / HS / FT",{bold:true,align:"center",size:8});
+
+  // shared dimension helpers (landscape pages)
+  const dimH=(a,b,yy,lbl,sz=6)=>{ doc.setDrawColor("#000");doc.setLineWidth(0.15); doc.line(a,yy,b,yy); doc.line(a,yy-1.2,a,yy+1.2); doc.line(b,yy-1.2,b,yy+1.2); T((a+b)/2,yy-1.3,String(lbl),{size:sz,align:"center"}); };
+  const dimV=(a,b,xx,lbl,sz=6)=>{ doc.setDrawColor("#000");doc.setLineWidth(0.15); doc.line(xx,a,xx,b); doc.line(xx-1.2,a,xx+1.2,a); doc.line(xx-1.2,b,xx+1.2,b); doc.setFontSize(sz);doc.setFont("helvetica","normal");doc.setTextColor("#000"); doc.text(String(lbl),xx-1.3,(a+b)/2,{align:"center",angle:90}); };
+  const tlayout=(gw,gh)=>{ const d=toggleD(cfg.wind||1800,gw,gh); const nw=nSide(gw,d),nh=nSide(gh,d); return {nw,nh,sw:(gw-200)/(nw-1),sh:(gh-200)/(nh-1),d}; };
+  const GLB="#bcd6ea";
+
+  // ---- PAGE 3: GLASS KEY ELEVATION (landscape) ----
+  if(cfg.bays&&cfg.rows){
+    doc.addPage("a4","landscape"); x0=12;x1=285;y=16;
+    T(x0,y,"GLASS KEY ELEVATION",{size:14,bold:true}); T(x1,y,f.company,{size:14,bold:true,color:GD,align:"right"});
+    const bays=cfg.bays, rws=cfg.rows, Hm=cfg.H, half=MODULE/2;
+    const xs=[0]; bays.forEach(b=>xs.push(xs[xs.length-1]+b));
+    const ys=[0]; rws.forEach(r=>ys.push(ys[ys.length-1]+r));
+    const Wel=xs[xs.length-1]+MODULE, availW=x1-x0, availH=178, topY=26;
+    const s=Math.min(availW/Wel, availH/Hm), ox=x0+(availW-Wel*s)/2;
+    const rcEl=(xmm,wbot,wmm,hmm,fill)=>{ doc.setFillColor(fill);doc.setDrawColor("#334155");doc.setLineWidth(0.2); doc.rect(ox+(xmm+half)*s, topY+(Hm-(wbot+hmm))*s, wmm*s, hmm*s,"FD"); };
+    xs.forEach(xm=>rcEl(xm-half,0,MODULE,Hm,GR));
+    ys.forEach((yb,k)=>{ let y1=(k===0)?0:(k===ys.length-1?Hm-MODULE:yb-half); for(let i=0;i<bays.length;i++) rcEl(xs[i]+half,y1,bays[i]-MODULE,MODULE,GR); });
+    const gmap={}; rows.forEach(r2=>gmap[r2.width+"x"+r2.height]=r2.code);
+    for(let i=0;i<bays.length;i++)for(let j=0;j<rws.length;j++){
+      const gw=bays[i]-GLJ, gh=rws[j]-GLJ;
+      const yb=ys[j]+(j===0?MODULE:half), yt=ys[j+1]-(j===rws.length-1?MODULE:half);
+      rcEl(xs[i]+half,yb,bays[i]-MODULE,yt-yb,GLB);
+      const cxp=ox+((xs[i]+xs[i+1])/2+half)*s, cyp=topY+(Hm-(yb+yt)/2)*s;
+      T(cxp,cyp-1,gmap[gw+"x"+gh]||"GL",{size:9,bold:true,color:"#0a5a8a",align:"center"});
+      T(cxp,cyp+5,gw+" x "+gh,{size:6.5,color:"#456",align:"center"});
+    }
+    T(ox+Wel*s/2,topY+Hm*s+6,"ELEVATION   "+cfg.mullion+" / "+cfg.transom+"   (NOT TO SCALE)",{size:8,bold:true,align:"center"});
+  }
+
+  // ---- PAGE 4+: per-glass shop drawing (landscape) ----
+  rows.forEach((g,idx)=>{
+    doc.addPage("a4","landscape"); const PW2=297; x0=10;x1=PW2-10;
+    // header strip
+    let hx=x0; const hdr=[["Rev","00",0.05],["Checked",f.checked_by,0.10],["Part Number",g.code,0.16],["Total Qty.",String(g.qty),0.10],["Assemble on","Curtain Wall",0.22],["Remarks",g.remarks,0.37]];
+    hdr.forEach(h=>{ const w=(x1-x0)*h[2]; box(hx,12,w,4.5,GR);T(hx+1.5,15,h[0],{size:7,bold:true}); box(hx,16.5,w,4.5,"#ffffff");T(hx+1.5,19.5,h[1],{size:7}); hx+=w; });
+    const gw=g.width, gh=g.height, tl=tlayout(gw,gh);
+    // elevation (center)
+    const ebx=108, eby=42, ebw=110, ebh=108;
+    const s=Math.min((ebw-30)/gw,(ebh-30)/gh), pw=gw*s, ph=gh*s, px=ebx+(ebw-pw)/2, py=eby+(ebh-ph)/2;
+    doc.setFillColor("#ffffff");doc.setDrawColor("#000");doc.setLineWidth(0.4);doc.rect(px,py,pw,ph,"FD");
+    T(px+pw/2,py+ph/2-1,g.code,{size:9,bold:true,align:"center"}); T(px+pw/2,py+ph/2+5,"GLASS EXTERNAL ELEVATION",{size:6.5,bold:true,align:"center"});
+    const xs_t=[...Array(tl.nw)].map((_,i)=>100+i*tl.sw), ys_t=[...Array(tl.nh)].map((_,i)=>100+i*tl.sh);
+    doc.setFillColor("#000");
+    xs_t.forEach(xt=>{ const xp=px+xt*s; doc.rect(xp-0.6,py-1.6,1.2,1.6,"F"); doc.rect(xp-0.6,py+ph,1.2,1.6,"F"); });
+    ys_t.forEach(yt=>{ const yp=py+ph-yt*s; doc.rect(px-1.6,yp-0.6,1.6,1.2,"F"); doc.rect(px+pw,yp-0.6,1.6,1.2,"F"); });
+    const ch=[0,...xs_t,gw]; for(let k=0;k<ch.length-1;k++) dimH(px+ch[k]*s,px+ch[k+1]*s,py-4,Math.round(ch[k+1]-ch[k]));
+    dimH(px,px+pw,py-9,gw,7);
+    const cv=[0,...ys_t,gh]; for(let k=0;k<cv.length-1;k++) dimV(py+ph-cv[k]*s,py+ph-cv[k+1]*s,px-5,Math.round(cv[k+1]-cv[k]));
+    dimV(py+ph,py,px-10,gh,7);
+    // section (right)
+    const sx=ebx+ebw+14;
+    doc.setFillColor(GLB);doc.setDrawColor("#000");doc.setLineWidth(0.4);doc.rect(sx,py,4,ph,"FD");
+    T(sx+2,py-8,"SECTION",{size:7,bold:true,align:"center"}); T(sx+2,py-3,"INSIDE",{size:6,align:"center"}); T(sx+2,py+ph+4,"OUTSIDE",{size:6,align:"center"});
+    dimV(py,py+ph,sx+9,gh,7);
+    // plan (below)
+    const pyl=eby+ebh+14;
+    doc.setFillColor(GLB);doc.setDrawColor("#000");doc.rect(px,pyl,pw,4,"FD");
+    T(px+pw/2,pyl-2,"INSIDE",{size:6,align:"center"}); T(px+pw/2,pyl+8,"OUTSIDE",{size:6,align:"center"});
+    dimH(px,px+pw,pyl+13,gw,7); T(px+pw/2,pyl+19,"GLASS PLAN",{size:7,bold:true,align:"center"});
+    // glass make-up detail (top-left)
+    const o=+f.outer_mm||8, ai=+f.air_mm||16, inr=+f.inner_mm||6, totmm=o+ai+inr;
+    T(x0+2,34,"CW-NON ACC. GLASS-DETAIL",{size:8,bold:true});
+    const sc=34/totmm, gox=x0+14, goy=40, goh=24; let cur=gox;
+    [["o",o,GLB],["a",ai,"#eeeeee"],["i",inr,GLB]].forEach(p=>{ const ww=p[1]*sc; doc.setFillColor(p[2]);doc.setDrawColor("#000");doc.setLineWidth(0.3);doc.rect(cur,goy,ww,goh,"FD"); if(p[0]==="a"){doc.setDrawColor("#999");doc.setLineWidth(0.15);for(let k=cur;k<cur+ww;k+=1.6)doc.line(k,goy,Math.min(k+1.6,cur+ww),goy+goh);} dimH(cur,cur+ww,goy-2,p[1]); cur+=ww; });
+    dimH(gox,cur,goy-7,totmm,7); T(gox,goy+goh+4,"INSIDE",{size:6}); T(cur,goy+goh+4,"OUTSIDE",{size:6,align:"right"});
+    let ny=goy+goh+10; [`# ${o}C Heat Strengthened Glass Outer Panel.`,`# ${ai}mm AIR SPACER WITH U-CHANNEL.`,`# ${inr}C Clear Fully Tempered Glass.`].forEach(ln=>{T(x0+2,ny,ln,{size:7});ny+=4;});
+    // U-insert detail (bottom-left)
+    const ilen=Math.max(0,Math.round(tl.sw-INS_DED)), iqty=2*tl.nw+2*tl.nh;
+    const ux=x0+2, uy=150;
+    T(ux,uy,"Glass U-insert-detail",{size:8,bold:true});
+    doc.setFillColor(GLB);doc.setDrawColor("#000");doc.setLineWidth(0.4); doc.rect(ux+14,uy+8,56,3,"FD"); doc.rect(ux+10,uy+6,4,7,"FD");
+    dimH(ux+14,ux+70,uy+16,"L = "+ilen,7); T(ux,uy+5,f.u_insert,{size:7,bold:true}); T(ux+14,uy+5,"Qty: "+iqty+" per panel",{size:7});
+    // title block (bottom)
+    box(x0,190,x1-x0,16,"#ffffff");
+    T(x0+2,196,f.company+"  -  "+f.tagline,{size:9,bold:true,color:GD}); T(x0+2,202,"Project: "+f.project_name,{size:8});
+    T(x0+(x1-x0)*0.45,196,"Drawing Title: Glass Cutting List for "+f.project_name,{size:8}); T(x0+(x1-x0)*0.45,202,"Material: GLASS",{size:8});
+    T(x0+(x1-x0)*0.78,196,"Drawing No.: "+g.dwg_ref,{size:9,bold:true}); T(x0+(x1-x0)*0.78,202,"Issue: "+f.issue_date+"   Rev: 00   Sheet "+(idx+1),{size:8});
+  });
+
+  doc.save((f.project_name&&f.project_name!=="________"?f.project_name.replace(/\s+/g,"_"):"GCL")+"_glass_cutting_list.pdf");
+}
+
+/* ================= FWR (Aluminium Fabrication Work Release) ================= */
+const fwrFields={
+  company:"Walltech", tagline:"architectural aluminium & glass", pobox:"P.O.Box: 282449 - Dubai, UAE", code:"DXB / 22 / 646",
+  client_ref:"________", dome_ref:"________", revision:"00", date:"________",
+  project_name:"", job_no:"________", boq_item:"ALUMINUM CURTAINWALL", wo_ref:"________",
+  color:"SDF-SD 2003 SMOKE SPS 1234484", material:"ALUMINIUM", finish:"Powder Coated", td_ref:"________",
+  checked_by:"________", approved_by:"________", drawn:"________", prepared_by:"________"
+};
+const FWRPROF={FM158:{depth:140,face:52,name:"Mullion 140x52"},SP077:{depth:139,face:52,name:"Transom 139x52"},
+  FM093:{depth:89,face:52,name:"Cleat"},SG043:{depth:24,face:12,name:"Isolator"}};
+function fwrJobs(){
+  const js=[];
+  bom.members.forEach(m=>js.push({name:m.name,code:m.code,length:m.length_mm,qty:m.qty,machining:m.machining||"",
+    role:m.name.startsWith("M")?"mullion":"transom"}));
+  const seen=new Set(js.map(j=>j.code+"|"+j.length));
+  bom.part_list.forEach(it=>{ if((it.code==="SG043"||it.code==="FM093")&&it.cut_length_mm&&!seen.has(it.code+"|"+it.cut_length_mm)){
+    seen.add(it.code+"|"+it.cut_length_mm);
+    js.push({name:it.code==="SG043"?"ISO-01":"CLT-01",code:it.code,length:it.cut_length_mm,qty:it.qty,machining:"",role:it.code==="SG043"?"isolator":"cleat"}); }});
+  return js;
+}
+function fwrLevels(){ const ys=[0]; cfg.rows.forEach(r=>ys.push(ys[ys.length-1]+r)); return [26,...ys.slice(1,-1),cfg.H-26]; }
+function fwrMarks(job){
+  if(job.role==="mullion") return fwrLevels();
+  if(job.role==="transom"){ const gw=job.length+MODULE-GLJ, d=toggleD(cfg.wind||1800,gw,gw);
+    const s=gw-2*EDGE, n=s<=0?2:Math.max(2,Math.ceil(s/d)+1), step=s/(n-1);
+    const pts=[...Array(n)].map((_,i)=>EDGE+i*step); return [30,...pts,job.length-30].sort((a,b)=>a-b); }
+  return [];
+}
+function fwrDims(job){
+  const p=FWRPROF[job.code]||{depth:100,face:52}, L=Math.round(job.length);
+  if(job.role==="mullion"){ const lv=fwrLevels(); const rein=cfg.steel&&cfg.steel!=="None";
+    return {A:L,B:p.depth,C:p.face,D:lv[0],E:lv[lv.length-1],F:rein?"ø10":"ø4"}; }
+  if(job.role==="transom"){ const gw=job.length+MODULE-GLJ,d=toggleD(cfg.wind||1800,gw,gw);
+    const s=gw-2*EDGE,n=s<=0?2:Math.max(2,Math.ceil(s/d)+1),pitch=Math.round(s/(n-1));
+    return {A:L,B:p.depth,C:p.face,D:30,E:pitch,F:"ø5.2/5.5"}; }
+  if(job.role==="cleat") return {A:L,B:p.depth,C:p.face,D:"ø10",E:"-",F:"-"};
+  return {A:L,B:p.depth,C:p.face,D:"-",E:"-",F:"-"};
+}
+function renderFWR(){
+  if(!fwrFields.project_name) fwrFields.project_name=cfg.project||"________";
+  const f=fwrFields, jobs=fwrJobs();
+  const nM=jobs.filter(j=>j.role==="mullion").reduce((a,j)=>a+j.qty,0);
+  const nT=jobs.filter(j=>j.role==="transom").reduce((a,j)=>a+j.qty,0);
+  const fld=(k,l)=>`<label style="display:block;margin:4px 0;font-size:12px;color:#8aa0b4">${l}<br><input data-fwr="${k}" value="${String(f[k]).replace(/"/g,'&quot;')}" style="width:100%;background:#0d141b;border:1px solid #2c3a48;border-radius:6px;color:#e8eef4;padding:6px"></label>`;
+  const rows=jobs.map((j,i)=>`<tr><td>${i+1}</td><td><b>${j.name}</b></td><td>${j.code}</td><td>${j.length}</td><td>${j.qty}</td><td>${j.role}</td></tr>`).join("");
+  views.innerHTML=`
+    <h3>FWR - Fabrication Work Release  (Aluminium)  -  ${jobs.length} parts, ${nM} mullions, ${nT} transoms</h3>
+    <div style="display:flex;gap:18px;flex-wrap:wrap">
+      <div style="flex:1;min-width:250px"><h3>Work Order</h3>
+        ${fld("project_name","Project name")}${fld("client_ref","Client Ref#")}${fld("dome_ref","Dome Ref#")}
+        ${fld("job_no","Job No.")}${fld("wo_ref","W/O Ref.")}${fld("td_ref","T.D. Ref.")}${fld("date","Date")}</div>
+      <div style="flex:1;min-width:250px"><h3>Material & finish</h3>
+        ${fld("boq_item","BOQ item")}${fld("material","Material")}${fld("finish","Finish")}${fld("color","Colour / Finish")}${fld("revision","Revision")}</div>
+      <div style="flex:1;min-width:220px"><h3>Company & sign-off</h3>
+        ${fld("company","Company")}${fld("code","Drawing code")}${fld("prepared_by","Prepared by")}${fld("checked_by","Checked by")}${fld("approved_by","Approved by")}${fld("drawn","Drawn by")}</div>
+    </div>
+    <h3>Parts preview</h3>
+    <table><tr><th>S.N</th><th>Part Number</th><th>Code</th><th>Length</th><th>Qty</th><th>Role</th></tr>${rows}</table>
+    <button class="dl" id="fwrpdf">Export FWR PDF</button>
+    <p class="hint">PDF = Work Order + Output List + Elevation + Assembly drawings + machining sheet per part (DIM A-F + hole positions).</p>`;
+  views.querySelectorAll("[data-fwr]").forEach(el=>el.oninput=e=>{ fwrFields[e.target.dataset.fwr]=e.target.value; });
+  document.getElementById("fwrpdf").onclick=exportFWR;
+}
+function exportFWR(){
+  const { jsPDF }=window.jspdf; const f=fwrFields, jobs=fwrJobs();
+  const GR="#d9d9d9",GRL="#eef1f4",ALU="#c9d2da",BLU="#1f4e79",BLK="#000000";
+  const doc=new jsPDF({orientation:"portrait",unit:"mm",format:"a4"});
+  const LW=297,LH=210;
+  const box=(x,y,w,h,fill)=>{ if(fill){doc.setFillColor(fill);} doc.setDrawColor("#333");doc.setLineWidth(0.2); doc.rect(x,y,w,h,fill?"FD":"S"); };
+  const T=(x,y,s,o={})=>{ doc.setFontSize(o.size||8); doc.setFont("helvetica",o.bold?"bold":"normal"); doc.setTextColor(o.color||BLK); doc.text(String(s),x,y,{align:o.align||"left"}); };
+  const dimH=(a,b,yy,l,sz=6)=>{ doc.setDrawColor("#000");doc.setLineWidth(0.15);doc.line(a,yy,b,yy);doc.line(a,yy-1,a,yy+1);doc.line(b,yy-1,b,yy+1);T((a+b)/2,yy-1.2,String(l),{size:sz,align:"center"}); };
+  const dimV=(a,b,xx,l,sz=6)=>{ doc.setDrawColor("#000");doc.setLineWidth(0.15);doc.line(xx,a,xx,b);doc.line(xx-1,a,xx+1,a);doc.line(xx-1,b,xx+1,b);doc.setFontSize(sz);doc.setFont("helvetica","normal");doc.setTextColor("#000");doc.text(String(l),xx-1.2,(a+b)/2,{align:"center",angle:90}); };
+  const COLS=[["Rev.",0.04],["CHECKED",0.08],["PART NUMBER",0.14],["DIM 'A'",0.05],["DIM 'B'",0.05],["DIM 'C'",0.05],["DIM 'D'",0.05],["DIM 'E'",0.05],["DIM 'F'",0.05],["Total Qty.",0.07],["ASSEMBLE ON PARTS",0.20],["REMARKS",0.12]];
+  function headerTable(x0,x1,ytop,vals){ const w=x1-x0,hh=6; let cx=x0;
+    COLS.forEach(c=>{ box(cx,ytop,w*c[1],hh,"#ffffff"); T(cx+w*c[1]/2,ytop+4,c[0],{size:7,bold:true,align:"center"}); cx+=w*c[1]; });
+    if(vals){ cx=x0; COLS.forEach((c,i)=>{ box(cx,ytop+hh,w*c[1],5,"#ffffff"); T(cx+w*c[1]/2,ytop+hh+3.4,String(vals[i]),{size:7,align:"center"}); cx+=w*c[1]; });
+      for(let r=0;r<2;r++){ cx=x0; COLS.forEach(c=>{ box(cx,ytop+hh+5+r*4,w*c[1],4,"#ffffff"); cx+=w*c[1]; }); } }
+    else { for(let r=0;r<3;r++){ cx=x0; COLS.forEach(c=>{ box(cx,ytop+hh+r*4,w*c[1],4,"#ffffff"); cx+=w*c[1]; }); } }
+  }
+  function titleBlock(x0,x1,title,no){ const y=LH-12-20,h=20,w=x1-x0;
+    box(x0,y,w,h,"#ffffff");
+    box(x0,y,w*0.22,h);T(x0+2,y+5,"Notes :",{size:7,bold:true});T(x0+2,y+10,"1. ALL UNITS IN MILLIMETER (mm), UNLESS NOTED.",{size:6});T(x0+2,y+14,"2. QUANTITIES AS PER SHOP DRAWING REFERENCE.",{size:6});
+    const lx=x0+w*0.22; box(lx,y,w*0.18,h); T(lx+w*0.09,y+8,f.company,{size:12,bold:true,color:BLU,align:"center"}); T(lx+w*0.09,y+12,f.tagline,{size:5.5,align:"center"}); T(lx+w*0.09,y+17,f.pobox,{size:6,align:"center"});
+    const px=lx+w*0.18; box(px,y,w*0.22,h/2);T(px+2,y+5,"Project :",{size:6.5});T(px+w*0.11,y+8.5,f.code,{size:8,bold:true,align:"center"});
+    box(px,y+h/2,w*0.22,h/2);T(px+2,y+h/2+5,"Drawing Title :",{size:6.5});T(px+w*0.11,y+h-2,title,{size:8,bold:true,align:"center"});
+    const rx=px+w*0.22; box(rx,y,w*0.22,h);T(rx+2,y+5,"Date : "+f.date,{size:6.5});T(rx+2,y+10,"Drawn : "+f.drawn,{size:6.5});T(rx+2,y+15,"Checked : "+f.checked_by,{size:6.5});
+    const dx=rx+w*0.22; box(dx,y,w*0.16,h);T(dx+2,y+5,"Drawing No. :",{size:6.5});T(dx+w*0.08,y+12,no,{size:11,bold:true,align:"center"});
+  }
+
+  // ===== PAGE 1: WORK ORDER (portrait, page 1) =====
+  let PW=210,PH=297,x0=16,x1=PW-16,y=16;
+  box(x0,y,x1-x0,26,"#ffffff");
+  T(x0+3,y+9,"WORK ORDER",{size:15,bold:true}); T(x0+3,y+15,"Rev. "+f.revision+",  Date : "+f.date,{size:8});
+  T(x1-3,y+9,f.company,{size:16,bold:true,color:BLU,align:"right"}); T(x1-3,y+14,f.tagline,{size:7,align:"right"});
+  y+=32;
+  [["Project Name",f.project_name,"Job No.",f.job_no],["BOQ Item Description",f.boq_item,"W/O Ref.",f.wo_ref],
+   ["Trade","CW","T.D. Ref.",f.td_ref],["Material",f.material,"Finish",f.finish],["Colour / Finish",f.color,"Revision",f.revision]].forEach(r=>{
+    box(x0,y,(x1-x0)*0.18,9,GR);T(x0+2,y+6,r[0],{size:8,bold:true});
+    box(x0+(x1-x0)*0.18,y,(x1-x0)*0.47,9,"#ffffff");T(x0+(x1-x0)*0.18+2,y+6,r[1],{size:8});
+    box(x0+(x1-x0)*0.65,y,(x1-x0)*0.15,9,GR);T(x0+(x1-x0)*0.65+2,y+6,r[2],{size:8,bold:true});
+    box(x0+(x1-x0)*0.80,y,(x1-x0)*0.20,9,"#ffffff");T(x0+(x1-x0)*0.80+2,y+6,r[3],{size:8}); y+=9; });
+  y+=8;
+  box(x0,y,x1-x0,7,GR);T(x0+3,y+5,"Scope of Work - Item Summary",{size:9,bold:true}); y+=7;
+  const nM=jobs.filter(j=>j.role==="mullion").reduce((a,j)=>a+j.qty,0), nT=jobs.filter(j=>j.role==="transom").reduce((a,j)=>a+j.qty,0);
+  [["Sl",0.06],["Item Code",0.20],["Item Description",0.40],["Colour / Finish",0.22],["Qty",0.12]].forEach((c,i)=>{ });
+  const sh=[["Sl",0.06],["Item Code",0.20],["Item Description",0.40],["Colour / Finish",0.22],["Qty",0.12]];
+  let cx=x0; sh.forEach(c=>{ box(cx,y,(x1-x0)*c[1],7,GRL);T(cx+(x1-x0)*c[1]/2,y+4.7,c[0],{size:7,bold:true,align:"center"}); cx+=(x1-x0)*c[1]; }); y+=7;
+  [[1,cfg.project||"CW","CURTAINWALL MULLION",f.color,nM],[2,cfg.project||"CW","CURTAINWALL TRANSOM",f.color,nT]].forEach(r=>{ cx=x0;
+    sh.forEach((c,i)=>{ box(cx,y,(x1-x0)*c[1],7,"#ffffff"); const ctr=(i===0||i===4); T(ctr?cx+(x1-x0)*c[1]/2:cx+2,y+4.7,r[i],{size:7,align:ctr?"center":"left"}); cx+=(x1-x0)*c[1]; }); y+=7; });
+  y+=12; const third=(x1-x0)/3;
+  [["Prepared By",f.prepared_by],["Checked By",f.checked_by],["Approved By",f.approved_by]].forEach((s,i)=>{ box(x0+i*third,y,third,14,"#ffffff");T(x0+i*third+2,y+5,s[0],{size:8,bold:true});T(x0+i*third+2,y+11,"Name : "+s[1],{size:8}); });
+
+  // ===== PAGE 2: OUTPUT LIST (landscape) =====
+  const ol=jobs.map((j,i)=>{ const p=FWRPROF[j.code]||{name:j.code}; const sk={mullion:200,transom:100,cleat:300,isolator:400}[j.role];
+    return {sn:i+1,part:j.name,desc:j.code+"-"+(p.name||j.code),h:Math.round(j.length),qty:j.qty,sk:j._sk}; });
+  // assign SK numbers
+  const skc={mullion:200,transom:100,cleat:300,isolator:400}; const skmap={};
+  jobs.forEach(j=>{ skc[j.role]=(skc[j.role]||500)+1; skmap[j.name]="SK-"+skc[j.role]; });
+  doc.addPage("a4","landscape"); x0=12;x1=LW-12;y=14;
+  T(x0,y,f.company,{size:16,bold:true,color:BLU}); T((x0+x1)/2,y,"Output List (OL)",{size:14,bold:true,align:"center"});
+  T(x1,y,"Project: "+f.project_name,{size:8,align:"right"}); T(x1,y+5,"T.D. Ref.: "+f.td_ref,{size:8,align:"right"}); y+=12;
+  const olc=[["S.N",0.04],["Part Number",0.13],["Description",0.24],["Colour",0.24],["H (mm)",0.07],["Unit",0.05],["QTY",0.05],["Related Drawings",0.18]];
+  cx=x0; olc.forEach(c=>{ box(cx,y,(x1-x0)*c[1],7,GRL);T(cx+(x1-x0)*c[1]/2,y+4.7,c[0],{size:7,bold:true,align:"center"}); cx+=(x1-x0)*c[1]; }); y+=7;
+  jobs.forEach((j,i)=>{ const p=FWRPROF[j.code]||{name:j.code}; cx=x0; const fillr=(i%2)?GRL:"#ffffff";
+    const v=[i+1,j.name,j.code+"-"+(p.name||j.code),f.color,Math.round(j.length),"MM",j.qty,skmap[j.name]];
+    olc.forEach((c,k)=>{ box(cx,y,(x1-x0)*c[1],6.5,fillr); const ctr=[0,4,5,6].includes(k); T(ctr?cx+(x1-x0)*c[1]/2:cx+2,y+4.3,v[k],{size:7,align:ctr?"center":"left"}); cx+=(x1-x0)*c[1]; }); y+=6.5; });
+
+  // ===== PAGE 3: ELEVATION (landscape) =====
+  doc.addPage("a4","landscape"); x0=10;x1=LW-10;
+  headerTable(x0,x1,12,null);
+  (function(){ const bays=cfg.bays,rws=cfg.rows,Hm=cfg.H,half=MODULE/2;
+    const xs=[0]; bays.forEach(b=>xs.push(xs[xs.length-1]+b)); const ys=[0]; rws.forEach(r=>ys.push(ys[ys.length-1]+r));
+    const Wel=xs[xs.length-1]+MODULE, topY=42, botY=40, availW=(x1-x0)*0.66, availH=(LH-botY)-topY;
+    const s=Math.min(availW/Wel,availH/Hm), ox=x0+30;
+    const Y=(wt)=>LH-botY-(wt)*s; // wt world-top
+    const rc=(xmm,wbot,wmm,hmm,fill)=>{ doc.setFillColor(fill);doc.setDrawColor("#000");doc.setLineWidth(0.4); doc.rect(ox+(xmm+half)*s, LH-botY-(wbot+hmm)*s, wmm*s, hmm*s,"FD"); };
+    xs.forEach(xm=>rc(xm-half,0,MODULE,Hm,ALU));
+    ys.forEach((yb,k)=>{ let y1=(k===0)?0:(k===ys.length-1?Hm-MODULE:yb-half); for(let i=0;i<bays.length;i++) rc(xs[i]+half,y1,bays[i]-MODULE,MODULE,ALU); });
+    const yC=LH-botY-Hm*s-6;
+    for(let i=0;i<bays.length;i++){ dimH(ox+(xs[i]+half)*s,ox+(xs[i+1]+half)*s,yC,bays[i]+" C-C",7); dimH(ox+(xs[i]+MODULE)*s,ox+(xs[i+1])*s,yC+5,(bays[i]-MODULE)+" TR",6); }
+    const mm2=bom._marks.mullions, tm=bom._marks.transoms;
+    xs.forEach((xm,i)=>{ doc.setFontSize(7);doc.setFont("helvetica","bold");doc.setTextColor("#000"); doc.text(mm2[i],ox+(xm+half)*s, LH-botY-Hm*s*0.45,{align:"center",angle:90}); });
+    dimV(LH-botY-Hm*s, LH-botY, ox-8, Hm+" MULLION",7);
+    T(ox+Wel*s+14, LH-botY-Hm*s/2, "LEVEL HEIGHT",{size:9});
+  })();
+  titleBlock(x0,x1,f.project_name,"ELEV-01");
+
+  // ===== PAGE 4-5: ASSEMBLY (landscape) =====
+  function assemblyPage(kind,comps,main,no){
+    doc.addPage("a4","landscape"); x0=10;x1=LW-10; headerTable(x0,x1,12,null);
+    T(x0+4,40,kind+" ASSEMBLY  ("+main+")",{size:12,bold:true});
+    let ty=48; box(x0,ty,(x1-x0)*0.5,7,GR);T(x0+3,ty+4.8,"Components per "+kind+" assembly",{size:9,bold:true}); ty+=7;
+    const ac=[["Code",0.16],["Description",0.5],["Qty",0.12],["Length (mm)",0.22]]; let cx2=x0;
+    ac.forEach(c=>{ box(cx2,ty,(x1-x0)*0.5*c[1],7,GRL);T(cx2+(x1-x0)*0.5*c[1]/2,ty+4.7,c[0],{size:7,bold:true,align:"center"}); cx2+=(x1-x0)*0.5*c[1]; }); ty+=7;
+    comps.forEach(cp=>{ cx2=x0; ac.forEach((c,i)=>{ box(cx2,ty,(x1-x0)*0.5*c[1],6.5,"#ffffff"); const v=[cp.code,cp.desc,cp.qty,cp.len][i]; const ctr=(i===2); T(ctr?cx2+(x1-x0)*0.5*c[1]/2:cx2+2,ty+4.3,v,{size:7,align:ctr?"center":"left"}); cx2+=(x1-x0)*0.5*c[1]; }); ty+=6.5; });
+    const sx=x0+(x1-x0)*0.55,sw=(x1-x0)*0.4,sy=70; doc.setFillColor(ALU);doc.setDrawColor("#000");doc.setLineWidth(0.8);doc.rect(sx,sy,sw,8,"FD");
+    T(sx+sw/2,sy-3,main+" assembly schematic",{size:8,bold:true,align:"center"}); T(sx+sw/2,sy+14,"components fixed along the main profile",{size:7,align:"center"});
+    titleBlock(x0,x1,f.project_name,no);
+  }
+  const rein=cfg.steel&&cfg.steel!=="None";
+  const mc=[{code:cfg.mullion,desc:"Mullion profile",qty:1,len:Math.round(cfg.H)},{code:"SG043",desc:"Isolator",qty:1,len:Math.round(cfg.H)},
+    {code:"TMX5017",desc:"Foam gasket",qty:1,len:Math.round(cfg.H)},{code:"FM093",desc:"Transom cleat",qty:fwrLevels().length,len:126}];
+  if(rein) mc.splice(1,0,{code:"STEEL",desc:"Steel reinf "+cfg.steel,qty:1,len:Math.round(cfg.H)});
+  assemblyPage("MULLION",mc,cfg.mullion,"ASM-MUL");
+  assemblyPage("TRANSOM",[{code:cfg.transom,desc:"Transom profile",qty:1,len:"= bay-52"},{code:"TCM014",desc:"End seal",qty:2,len:"-"},{code:"TVE101",desc:"Fixing screw",qty:4,len:"-"}],cfg.transom,"ASM-TRA");
+
+  // ===== PAGE 6+: MACHINING per part (landscape) =====
+  jobs.forEach(job=>{
+    doc.addPage("a4","landscape"); x0=10;x1=LW-10;
+    const p=FWRPROF[job.code]||{depth:100,face:52,name:job.code}, L=job.length, depth=p.depth, face=p.face, role=job.role;
+    const dm=fwrDims(job);
+    const aon={mullion:"Transoms via cleats",transom:"Mullions / toggles",cleat:"Mullion + Transom",isolator:"Mullion"}[role]||"-";
+    headerTable(x0,x1,12,["00",f.checked_by,job.name,dm.A,dm.B,dm.C,dm.D,dm.E,dm.F,job.qty,aon,(job.machining||"").slice(0,36)]);
+    const vx=x0+8, vw=(x1-x0)*0.42, sL=Math.min((vw-12)/L,0.06), barlen=L*sL, sd=Math.min(26/depth,0.45);
+    const holes=fwrMarks(job);
+    let ty=42; doc.setFillColor("#ffffff");doc.setDrawColor("#000");doc.setLineWidth(0.4);doc.rect(vx,ty,barlen,depth*sd,"FD");
+    dimH(vx,vx+barlen,ty-3,Math.round(L),7); dimV(ty,ty+depth*sd,vx-5,depth,6); T(vx+barlen/2,ty-8,"TOP VIEW  Scale 1:10",{size:7,bold:true,align:"center"});
+    const fy=ty+34; doc.setFillColor("#ffffff");doc.rect(vx,fy,barlen,face*sd,"FD"); doc.setFillColor("#000");
+    holes.forEach(h=>doc.circle(vx+h*sL,fy+face*sd/2,0.7,"F"));
+    const chain=[0,...holes,L]; for(let k=0;k<chain.length-1;k++){ if(chain[k+1]-chain[k]>0.5) dimH(vx+chain[k]*sL,vx+chain[k+1]*sL,fy+face*sd+5,Math.round(chain[k+1]-chain[k]),5.5); }
+    dimH(vx,vx+barlen,fy+face*sd+11,Math.round(L),7); T(vx+barlen/2,fy-3,"FRONT VIEW  Scale 1:10   holes "+dm.F+"  ("+holes.length+" pts)",{size:7,bold:true,align:"center"});
+    const syv=fy+44, ssc=Math.min(30/Math.max(depth,face),0.5);
+    doc.setFillColor(ALU);doc.setDrawColor("#000");doc.setLineWidth(0.8);doc.rect(vx,syv,depth*ssc,face*ssc,"FD"); doc.setFillColor("#000");
+    let sech=[]; if(role==="mullion") sech=[[25,face/2],[60.5,face/2],[92,face/2]]; else if(role==="transom") sech=[[depth*0.5,face-16],[depth*0.5,face-20],[depth*0.5,face/2]];
+    sech.forEach(s2=>doc.circle(vx+s2[0]*ssc,syv+face*ssc-s2[1]*ssc,1,"F"));
+    if(role==="mullion"){ const offs=[0,25,60.5,92]; for(let k=0;k<offs.length-1;k++) dimH(vx+offs[k]*ssc,vx+offs[k+1]*ssc,syv-3,(offs[k+1]-offs[k]),5.5); T(vx+92*ssc/2,syv+face*ssc+5,"from INTERIOR face",{size:5.5,align:"center"}); }
+    else if(role==="transom"){ [16,20].forEach(ht=>dimV(syv,syv+ht*ssc,vx+depth*ssc+5,ht,5.5)); T(vx+depth*ssc/2,syv+face*ssc+5,"heights from TOP",{size:5.5,align:"center"}); }
+    dimH(vx,vx+depth*ssc,syv+face*ssc+11,depth,6); dimV(syv,syv+face*ssc,vx-4,face,6); T(vx+depth*ssc/2,syv-9,"SIDE VIEW (Section)  Scale 1:5",{size:7,bold:true,align:"center"});
+    // right tables
+    const tx=x0+(x1-x0)*0.62, tw=(x1-x0)*0.36; let ty2=42;
+    const tbl=(title,header,data)=>{ box(tx,ty2,tw,6,GRL);T(tx+tw/2,ty2+4,title,{size:8,bold:true,align:"center"}); ty2+=6; const cw=tw/header.length;
+      header.forEach((h,i)=>{ box(tx+i*cw,ty2,cw,5.5,"#ffffff");T(tx+i*cw+cw/2,ty2+3.7,h,{size:7,bold:true,align:"center"}); }); ty2+=5.5;
+      data.forEach(rw=>{ rw.forEach((v,i)=>{ box(tx+i*cw,ty2,cw,5.5,"#ffffff");T(tx+i*cw+2,ty2+3.7,v,{size:7}); }); ty2+=5.5; }); ty2+=5; };
+    const comp=role==="mullion"?[["Connector hole "+dm.F,String(fwrLevels().length*3)]]:role==="transom"?[["End hole ø5.2","4"],["Toggle hole ø5.5","as dist."]]:[];
+    tbl("Part List for each "+(role.charAt(0).toUpperCase()+role.slice(1)||"Part"),["Type","Count"],[[job.code+"-"+depth+"mm","1"],...comp]);
+    tbl(job.name,["Type","Count","Length"],[[job.code+"-"+depth+"mm","1",String(Math.round(L))]]);
+    let feat=[]; if(role==="mullion") feat=fwrLevels().map(lv=>["Conn. holes @ "+lv,"3",dm.F]); else if(role==="transom") feat=[["End holes @ 30 / L-30","4","ø5.2"],["Toggle holes @ "+dm.E+" pitch","per dist.","ø5.5"]];
+    if(feat.length) tbl("Machining Schedule",["Feature","Qty","Dia"],feat);
+    tbl("Assembly Schedule "+job.name,["Type","Count","Remarks"],[[job.name,String(job.qty),"As Shown"]]);
+    titleBlock(x0,x1,f.project_name,skmap[job.name]);
+  });
+
+  doc.save((f.project_name&&f.project_name!=="________"?f.project_name.replace(/\s+/g,"_"):"FWR")+"_fabrication_work_release.pdf");
+}
+
+render(); steps[0].q();
+</script>
+</body>
+</html>

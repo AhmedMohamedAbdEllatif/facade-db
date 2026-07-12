@@ -1,0 +1,32 @@
+{
+  "_comment": "FWR (Fabrication Work Release) template for ALUMINIUM. Fill ________ placeholders. Run: python3 fwr_gen.py fwr_template.json --bom output/<project>/bom.json",
+  "company": { "name": "Walltech", "tagline": "architectural aluminium & glass", "pobox": "P.O.Box: 282449 - Dubai, UAE", "code": "DXB / 22 / 646" },
+  "work_order": {
+    "client_ref": "________",
+    "dome_ref": "________",
+    "revision": "00",
+    "date": "________",
+    "project_name": "________",
+    "job_no": "________",
+    "boq_item": "ALUMINUM CURTAINWALL",
+    "wo_ref": "________",
+    "trade": "CW",
+    "color": "SDF-SD 2003 SMOKE SPS 1234484",
+    "material": "ALUMINIUM",
+    "finish": "Powder Coated",
+    "td_ref": "________"
+  },
+  "signoff": {
+    "prepared_by": "________",
+    "checked_by": "________",
+    "approved_by": "________",
+    "drawn": "________",
+    "date": "________"
+  },
+  "profiles": {
+    "FM158": { "depth": 140, "face": 52, "name": "Mullion 140x52" },
+    "SP077": { "depth": 139, "face": 52, "name": "Transom 139x52" },
+    "FM093": { "depth": 89,  "face": 52, "name": "Cleat" },
+    "SG043": { "depth": 24,  "face": 12, "name": "Isolator" }
+  }
+}
